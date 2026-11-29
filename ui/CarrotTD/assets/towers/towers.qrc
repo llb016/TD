@@ -1,0 +1,17 @@
+<RCC>
+  <qresource prefix="/towers">
+    <file>bottle-1.png</file>
+    <file>bottle-2.png</file>
+    <file>bottle-3.png</file>
+    <file>fan-1.png</file>
+    <file>fan-2.png</file>
+    <file>fan-3.png</file>
+    <file>sun-1.png</file>
+    <file>sun-2.png</file>
+    <file>sun-3.png</file>
+    <file>moon-1.png</file>
+    <file>moon-2.png</file>
+    <file>moon-3.png</file>
+  </qresource>
+  <qresource prefix="/menu"><file alias="cover.png">../menu/cover.png</file><file alias="levels.png">../menu/levels.png</file></qresource>
+</RCC>

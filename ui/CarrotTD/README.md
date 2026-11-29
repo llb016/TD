@@ -1,0 +1,30 @@
+# 保卫萝卜 Qt 界面
+
+## 运行与联调
+
+- 双击 play/CarrotTD.exe 进入本地三关演示。春芽秘径、双翼回廊、溪谷折径均使用静态怪物预览，可手动切换波次。
+- 双击“联调-模拟引擎.cmd”，选择林间小道后，Qt 自动启动随程序提供的 Python 模拟服务。
+- 双击“联调-真实引擎.cmd”，选择林间小道后，Qt 自动启动团队引擎。脚本会向上查找本仓库的 engine/main.py。其他机器可将 CARROTTD_ENGINE_ROOT 指向含 engine 文件夹的目录。
+- Qt Creator 的运行参数设为 --contract 即可进入联调模式。在运行环境中指定 CARROTTD_ENGINE_ROOT 可接真实引擎，留空使用模拟服务。
+
+## 本机环境
+
+Python 3.10.11、Qt 6.10.2、Qt Creator 20.0.1、MinGW 13.1，CMake 工程使用 C++17。该记录供三组核对，其他成员的环境由本人确认。
+
+## 数据交接
+
+格索引从左上角 (0,0) 开始。设地图外框左上角为 O，格边长为 S，炮塔格 (i,j) 的中心像素为 O + S × (i+0.5,j+0.5)。敌人和子弹的连续坐标 (x,y) 对应 O + S × (x,y)。界面已有的 gridTransform 以首格中心为平移原点，快照保留引擎的原始浮点位置，绘制实体时由 entityPosition 统一减 (0.5,0.5)。点击取 floor((pixel−O)/S)，拒绝越界点。
+
+联调模式将玩家选择发给引擎，由引擎裁决建造、升级和出售。HUD 读取 state，结算读取 result。结算后再次 start 复用进程，发送前清空实体、选中格、配置与显示缓存。
+
+## 问题定位与团队安排
+
+每次连接的原始 stdout 字节保存在 play/logs/会话编号/received.jsonl。真实引擎同时接收 --log 参数，在同一目录写 engine.log。按报文中的 tick 比对，同一 tick 可以有多条事件。握手或首帧前的问题应按报文顺序定位。用 Qt Creator 或构建目录的程序运行时，logs 位于可执行文件旁。
+
+第 3 周起，三组需共同确认每日联调时段。记录日期、参与人、关卡、操作、tick、会话目录、问题负责人和处理结果。实际时段、出席情况及签字以团队确认为准。
+
+## 构建与检查
+
+使用 Qt Creator 打开 CMakeLists.txt，选择 Qt 6 Desktop MinGW 套件并构建。CarrotTD --smoke 检查本地界面，CarrotTD --contract-smoke 检查模拟进程、建塔拒绝、状态、结算、复用进程重开与关窗。运行模拟检查时清空 CARROTTD_ENGINE_ROOT。
+
+联调脚本优先启动 play 中的交付版，也可识别项目内 build* 目录及其 Debug、Release、RelWithDebInfo 子目录的构建结果。Qt Creator 使用外部构建目录时，可将 CARROTTD_EXE 指向实际生成的 CarrotTD.exe。真实模式会向上寻找含 engine/main.py 的团队仓库根目录，CARROTTD_ENGINE_ROOT 可显式指定其他位置。
