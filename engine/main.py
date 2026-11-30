@@ -10,14 +10,18 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
+from queue import Empty, Queue
+from threading import Thread
+from time import monotonic
 from pathlib import Path
 
 from . import __version__
 from .core import combat
 from .core import waves as waves_mod
 from .core.config import ConfigError, load as load_config
-from .core.loop import is_over, tick
+from .core.loop import DT, is_over, tick
 from .core.world import Phase, World
 from .protocol import PROTOCOL_VERSION, commands, events
 from .protocol.snapshot import snapshot
@@ -57,11 +61,46 @@ class Engine:
 
     def run_stdio(self) -> int:
         log.info("引擎就绪：PROTOCOL v%s，等待指令", PROTOCOL_VERSION)
-        for raw in sys.stdin:
+        inbox = Queue()
+
+        def read_input():
+            try:
+                # A raw pipe read avoids holding a buffered stdin lock at shutdown.
+                with os.fdopen(sys.stdin.fileno(), "rb", buffering=0, closefd=False) as pipe:
+                    pending = bytearray()
+                    while chunk := pipe.read(4096):
+                        pending.extend(chunk)
+                        lines = pending.split(b"\n")
+                        pending = lines.pop()
+                        for line in lines:
+                            inbox.put(line.decode("utf-8", errors="replace"))
+                    if pending:
+                        inbox.put(pending.decode("utf-8", errors="replace"))
+            finally:
+                inbox.put(None)
+
+        Thread(target=read_input, daemon=True).start()
+        deadline = monotonic() + DT
+        while True:
+            running = self.phase is Phase.RUNNING
+            timeout = max(0.0, deadline - monotonic()) if running else None
+            if running and timeout == 0:
+                self._step_and_emit()
+                deadline += DT
+                if deadline <= monotonic():
+                    deadline = monotonic() + DT
+                continue
+
+            try:
+                raw = inbox.get(timeout=timeout)
+            except Empty:
+                continue
+            if raw is None:
+                log.info("stdin EOF")
+                return 0
             line = raw.strip()
             if not line:
                 continue
-
             try:
                 cmd = commands.parse(line)
             except commands.CommandError as exc:
@@ -70,23 +109,15 @@ class Engine:
                 continue
 
             self.bad_lines = 0
-            try:
-                if not self.handle(cmd):
-                    return 0
-            except NotImplementedError as exc:
-                log.warning("功能未实现：%s", exc)
-                self.emit(events.info("not_implemented", self._tick(), msg=str(exc)))
-            except Exception as exc:  # noqa: BLE001 - 兜底，见 B7
-                log.exception("处理指令时发生异常")
-                self.emit(events.engine_error(str(exc)))
-                return 1
-
-        log.info("stdin EOF，退出（B6 / I4）")
-        return 0
+            if not self.handle(cmd):
+                return 0
+            if cmd["type"] == "start":
+                deadline = monotonic() + DT
 
     def _on_bad_line(self, exc: commands.CommandError) -> bool:
         """R1 / D12：语法错的整行丢弃；连续过多则报错退出。返回 True 表示要退出。"""
         if exc.code != "bad_json":
+            self.bad_lines = 0
             self.emit(events.info("bad_command", self._tick(), msg=exc.reason))
             return False
         self.bad_lines += 1
@@ -142,24 +173,30 @@ class Engine:
             if not ok:
                 self.emit(events.info(reason or "bad_command", world.tick, cell=cmd["cell"]))
                 return True
-            # TODO(L2): 金币扣减与 gold 事件落账（D7）
+            cost = next(tower["cost"] for tower in world.cfg["towers"]
+                        if tower["type"] == cmd["tower_type"])
+            self._change_gold(-cost)
         elif ctype == "upgrade_tower":
-            ok, reason, _cost = combat.upgrade_tower(world, cmd["tower_id"])
+            ok, reason, cost = combat.upgrade_tower(world, cmd["tower_id"])
             if not ok:
                 self.emit(events.info(reason or "bad_command", world.tick))
                 return True
-            # TODO(L2): 扣金币 + gold 事件（D7）
+            self._change_gold(-cost)
         elif ctype == "sell_tower":
-            ok, reason, _refund = combat.sell_tower(world, cmd["tower_id"])
+            ok, reason, refund = combat.sell_tower(world, cmd["tower_id"])
             if not ok:
                 self.emit(events.info(reason or "bad_command", world.tick))
                 return True
-            # TODO(L2): 返还金币 + gold 事件（D7）
+            self._change_gold(refund)
         elif ctype == "next_wave":
-            waves_mod.start_wave(world, cmd["wave_index"])
-
-        self._step_and_emit()
+            if not waves_mod.request_wave(world, cmd["wave_index"]):
+                self.emit(events.info("bad_command", world.tick))
         return True
+
+    def _change_gold(self, delta: int) -> None:
+        world = self.world
+        world.gold += delta
+        world.emit(events.gold(world.tick + 1, delta, world.gold))
 
     def _start(self, level_id: int) -> bool:
         self.world = None
@@ -216,16 +253,14 @@ class Engine:
 
     def _step_and_emit(self) -> None:
         world = self.world
-        # TODO(L2): 按 30 行/秒独立节拍输出（B5）；骨架期每处理一条指令推进一步
-        for _ in range(max(1, world.speed)):
-            if not world.paused:
+        if not world.paused:
+            for _ in range(world.speed):
                 tick(world)
-            if is_over(world)[0]:
-                break
-
-        for event in world.events:
-            self.emit(events.event_to_msg(event))
-        world.events.clear()
+                if world.phase is Phase.OVER:
+                    break
+            for event in world.events:
+                self.emit(events.event_to_msg(event))
+            world.events.clear()
 
         over, why = is_over(world)
         if over:
@@ -242,7 +277,11 @@ class Engine:
                 )
             )
         else:
-            self.emit(snapshot(world))
+            state = snapshot(world)
+            size = len(json.dumps(state, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+            if size > 16 * 1024:
+                log.warning("state at tick %d is %d bytes", world.tick, size)
+            self.emit(state)
 
 
 # ---------------------------------------------------------------- 无界面模式
@@ -256,6 +295,12 @@ def run_headless(args: argparse.Namespace) -> int:
         return 2
 
     world = World.create(args.level, cfg, args.seed)
+    for x, y in args.build:
+        ok, reason = combat.place_tower(world, "arrow", (x, y))
+        if not ok:
+            print(f"Cannot build arrow tower at ({x}, {y}): {reason}", file=sys.stderr)
+            return 2
+        world.gold -= next(tower["cost"] for tower in cfg["towers"] if tower["type"] == "arrow")
     for _ in range(args.max_ticks):
         tick(world)
         for event in world.events:
@@ -264,6 +309,10 @@ def run_headless(args: argparse.Namespace) -> int:
 
         over, why = is_over(world)
         if over:
+            print(json.dumps(events.result(
+                world.tick, why == "WIN", world.kills, world.leaks,
+                world.gold, world.hp, world.tick,
+            )), flush=True)
             print(why, flush=True)
             return 0
 
@@ -290,6 +339,8 @@ def _parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--level", type=int, default=1)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--config-dir", default=str(CONFIG_DIR))
+    parser.add_argument("--build", nargs=2, type=int, action="append", default=[],
+                        metavar=("X", "Y"), help="place an arrow tower before a headless run")
     parser.add_argument("--max-ticks", type=int, default=20000)
     parser.add_argument("--log", metavar="FILE", help="日志写文件（默认 stderr）")
     parser.add_argument("-v", "--verbose", action="store_true")
