@@ -1,17 +1,63 @@
-"""波次刷怪（L2 驱动线负责，见 CONTRACT §4.4 / D8）。
-
-实现要点：
-- 每个 group 有自己的 delay 与 interval，本波所有 group 并行计时。
-- 刷完一组再刷下一组不等前一组，按 wave.json 的 delay 相对本波开始计时。
-- 最后一波刷完且场上无敌人后由 loop.is_over 判 WIN，不在这里判。
-"""
+"""Advance the wave schedule in simulation time."""
 
 from __future__ import annotations
 
+from .entities.enemy import Enemy
+from ..protocol import events
+
+INTERMISSION = 3.0
+EPSILON = 1e-9
+
+
+def request_wave(world, index: int) -> bool:
+    total = len(world.cfg["waves"]["waves"])
+    if (world.wave_active or world.wave_requested
+            or index != world.wave_index + 1 or index > total):
+        return False
+    world.wave_requested = True
+    return True
+
+
+def start_wave(world, index: int | None = None) -> bool:
+    next_index = world.wave_index + 1
+    schedule = world.cfg["waves"]["waves"]
+    if (world.wave_active or next_index > len(schedule)
+            or index not in (None, next_index)):
+        return False
+
+    world.wave_requested = False
+    world.wave_index = next_index
+    world.wave_active = True
+    world.wave_elapsed = 0.0
+    world.intermission = 0.0
+    world.group_spawned = [0] * len(schedule[next_index - 1]["groups"])
+    world.emit(events.wave(world.tick, next_index, len(schedule)))
+    return True
+
 
 def advance(world, dt: float) -> None:
-    raise NotImplementedError("L2 待实现：core/waves.py advance（按 delay/interval 刷怪、推进波次）")
+    schedule = world.cfg["waves"]["waves"]
+    if not world.wave_active:
+        if world.wave_index == len(schedule):
+            return
+        if world.wave_index and not world.wave_requested:
+            world.intermission += dt
+            if world.intermission + EPSILON < INTERMISSION:
+                return
+        start_wave(world)
 
+    groups = schedule[world.wave_index - 1]["groups"]
+    for index, group in enumerate(groups):
+        while world.group_spawned[index] < group["count"]:
+            due = group["delay"] + world.group_spawned[index] * group["interval"]
+            if due > world.wave_elapsed + EPSILON:
+                break
+            cfg = world.enemy_types[group["enemy_type"]]
+            world.enemies.append(Enemy(world.next_id(), cfg, world.path))
+            world.group_spawned[index] += 1
 
-def start_wave(world, index: int | None = None) -> None:
-    raise NotImplementedError("L2 待实现：core/waves.py start_wave（立即开下一波）")
+    world.wave_elapsed += dt
+    if not world.enemies and all(
+        spawned == group["count"] for spawned, group in zip(world.group_spawned, groups)
+    ):
+        world.wave_active = False

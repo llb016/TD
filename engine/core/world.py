@@ -37,6 +37,13 @@ class World:
         self.gold = int(cfg["waves"]["start_gold"])
         self.hp = int(cfg["waves"]["start_hp"])
         self.wave_index = 0
+        self.wave_active = False
+        self.wave_requested = False
+        self.wave_elapsed = 0.0
+        self.intermission = 0.0
+        self.group_spawned: list[int] = []
+        self.enemy_types = {enemy["type"]: enemy for enemy in cfg["enemies"]}
+        self.result = ""
         self.speed = 1
         self.paused = False
         self.phase = Phase.RUNNING
