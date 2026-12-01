@@ -1,0 +1,1451 @@
+#include "ui_contract.h"
+#include "art.h"
+#include <QApplication>
+#include <QFontDatabase>
+#include <QCloseEvent>
+#include <QGraphicsView>
+#include <QGraphicsSceneMouseEvent>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPushButton>
+#include <QStackedWidget>
+#include <QTimer>
+#include <QVariantAnimation>
+#include <QVBoxLayout>
+#include <QtMath>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QPainter>
+#include <algorithm>
+#include <optional>
+
+using namespace UiData;
+
+static qreal cubeTowerRange(bool fan) {return fan?3.2:2.55;}
+
+// This transform is the only conversion between engine grid coordinates and pixels.
+static QTransform gridTransform(const Map& map) {
+    return map.cube?QTransform(58,0,0,58,234,74):QTransform(58,0,0,58,118,158);
+}
+
+static QPainterPath roundedRoute(const QVector<QPointF>& points) {
+    QPainterPath path;
+    if(points.size()<2)return path;
+    path.moveTo(points.first());
+    for(int i=1;i+1<points.size();++i) {
+        const auto corner=points[i];
+        QLineF before(corner,points[i-1]);
+        QLineF after(corner,points[i+1]);
+        before.setLength(qMin(19./58,before.length()*.45));
+        after.setLength(qMin(19./58,after.length()*.45));
+        path.lineTo(before.p2());
+        path.quadTo(corner,after.p2());
+    }
+    path.lineTo(points.last());
+    return path;
+}
+
+class MapScene : public QGraphicsScene {
+public:
+    QHash<QString,EnemyType> enemyTypes;
+    QHash<QString,QString> towerIcons;
+    Map map;
+    Frame frame;
+    std::optional<QPoint> selected;
+    std::function<void(QPoint)> cellClicked;
+    std::function<void()> pivotClicked;
+    std::function<void()> rotationFinished;
+
+    MapScene() {
+        setSceneRect(0,0,1280,760);
+        rotation.setDuration(420);
+        rotation.setStartValue(0.);
+        rotation.setEndValue(1.);
+        rotation.setEasingCurve(QEasingCurve::InOutSine);
+        connect(&rotation,&QVariantAnimation::valueChanged,this,[this]{update();});
+        connect(&rotation,&QVariantAnimation::finished,this,[this]{
+            if(rotationFinished)rotationFinished();
+        });
+    }
+    bool rotating() const {return rotation.state()==QAbstractAnimation::Running;}
+    QPointF screenPosition(QPointF cell) const {return gridTransform(map).map(cell);}
+    QPointF entityPosition(QPointF pos) const {
+        return screenPosition(frame.continuousCoordinates ? pos-QPointF(.5,.5) : pos);
+    }
+    void setMap(const Map& value) {
+        rotation.stop();
+        map=value;
+        frame.platformsFlipped=false;
+        frame.cubeStep=0;
+        cubeDirection=0;
+        rotation.setDuration(map.cube?680:420);
+        if(map.cube) {
+            for(int step=0;step<int(cubeRoads.size());++step) {
+                QVector<QVector<QPointF>> paths;
+                for(const auto& route:CubeLayout::network(step))paths.append(route);
+                cubeRoads[step]=roadArea(paths,49);
+            }
+        }
+        setSceneRect(0,0,1280,map.cube?960:760);
+        update();
+    }
+    void setFrame(const Frame& value) {
+        const bool changed=map.platforms && value.platformsFlipped!=frame.platformsFlipped;
+        const bool cubeChanged=map.cube && value.cubeStep!=frame.cubeStep;
+        if(changed && selected && map.platforms->contains(*selected,frame.platformsFlipped))
+            selected.reset();
+        if(cubeChanged) {
+            const int delta=CubeLayout::wrap(value.cubeStep-frame.cubeStep);
+            cubeDirection=delta==1?1:delta==7?-1:0;
+            rotation.stop();
+        }
+        frame=value;
+        if(changed || (cubeChanged && cubeDirection!=0))rotation.start();
+        update();
+    }
+protected:
+    void mousePressEvent(QGraphicsSceneMouseEvent* event) override {
+        if(event->button()!=Qt::LeftButton)return;
+        if(rotating())return;
+        if(map.platforms && QLineF(event->scenePos(),screenPosition(map.platforms->pivot)).length()<=30) {
+            if(pivotClicked)pivotClicked();
+            event->accept();
+            return;
+        }
+        const auto grid=gridTransform(map).inverted().map(event->scenePos());
+        QPoint cell(qFloor(grid.x()+.5),qFloor(grid.y()+.5));
+        if(cell.x()>=0 && cell.y()>=0 && cell.x()<map.columns && cell.y()<map.rows && cellClicked)
+            cellClicked(cell);
+    }
+    void drawBackground(QPainter* painter,const QRectF&) override {
+        auto& p=*painter;
+        p.setRenderHint(QPainter::Antialiasing);
+        p.fillRect(sceneRect(),QColor("#f8fafc"));
+        if(map.cube)drawCube(p);
+        else drawRoads(p,map.paths,49);
+        if(map.platforms) {
+            drawOuterBuildRows(p);
+            drawPlatforms(p);
+        }
+        if(selected) {
+            const auto center=screenPosition(*selected);
+            if(map.cube && CubeLayout::canBuild(*selected) &&
+               std::none_of(frame.obstacles.cbegin(),frame.obstacles.cend(),[&](const Obstacle& obstacle){
+                   return obstacle.cell==*selected;
+               })) {
+                const auto tower=std::find_if(frame.towers.cbegin(),frame.towers.cend(),[&](const Tower& tower){
+                    return tower.cell==*selected;
+                });
+                const qreal radius=cubeTowerRange(tower!=frame.towers.cend() && tower->type=="fan")*58;
+                p.setPen(QPen(QColor("#2563a8"),2,Qt::DashLine));
+                p.setBrush(Qt::NoBrush);
+                p.drawEllipse(center,radius,radius);
+            }
+            p.setPen(QPen(QColor("#2563a8"),2,Qt::DashLine));
+            p.setBrush(QColor("#e6efff"));
+            p.drawRect(QRectF(center.x()-26,center.y()-26,52,52));
+        }
+        for(const auto& o:frame.obstacles) {
+            const auto center=screenPosition(QPointF(o.cell)+QPointF((o.size-1)*.5,(o.size-1)*.5));
+            const qreal half=o.size*58/2.-5;
+            const QRectF bounds(center.x()-half,center.y()-half,half*2,half*2);
+            QString marker;
+            switch(o.kind) {
+            case ObstacleKind::SmallRock:
+            case ObstacleKind::LargeRock: marker=QStringLiteral("石");break;
+            case ObstacleKind::Tree: marker=QStringLiteral("树");break;
+            case ObstacleKind::Fence: marker=QStringLiteral("栅");break;
+            case ObstacleKind::Well: marker=QStringLiteral("井");break;
+            }
+            p.setPen(QPen(QColor("#627184"),2));
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(bounds);
+            p.drawText(bounds,Qt::AlignCenter,marker);
+        }
+        for(const auto& t:frame.towers) {
+            const bool moving=map.platforms && map.platforms->contains(t.cell,frame.platformsFlipped);
+            const auto center=moving?platformPosition(t.cell):screenPosition(t.cell);
+            const QRectF bounds(center.x()-20,center.y()-20,40,40);
+            p.setPen(QPen(QColor("#2563a8"),2));
+            p.setBrush(Qt::NoBrush);
+            p.drawEllipse(bounds);
+            const auto sceneTowerIcon=towerIcons.value(t.type);
+            if(towerIcons.contains(t.type) && sceneTowerIcon!="tower_arrow" && sceneTowerIcon!="tower_slow" && !sceneTowerIcon.startsWith(":/")){
+                p.fillRect(bounds.adjusted(5,5,-5,-5),QColor("#698da5"));
+                continue;
+            }
+            const auto name=t.type=="bottle"?QStringLiteral("瓶"):t.type=="fan"?QStringLiteral("扇"):sceneTowerIcon=="tower_arrow"?QStringLiteral("箭"):sceneTowerIcon=="tower_slow"?QStringLiteral("冰"):QStringLiteral("塔");
+            p.drawText(bounds,Qt::AlignCenter,name+QString::number(t.level));
+        }
+        for(const auto& e:frame.enemies) {
+            if(map.cube && rotating())continue;
+            const auto center=entityPosition(e.position);
+            p.setPen(QPen(QColor("#a23039"),2));
+            p.setBrush(Qt::NoBrush);
+            const QPolygonF triangle{center+QPointF(0,-10),center+QPointF(10,8),center+QPointF(-10,8)};
+            const auto configured=enemyTypes.value(e.type);
+            if(!e.type.isEmpty() && configured.icon!="enemy_runner" && configured.icon!="enemy_grunt"){
+                p.fillRect(QRectF(center-QPointF(8,8),QSizeF(16,16)),QColor("#aa657b"));
+            } else if(e.type.isEmpty()?e.kind==MonsterKind::Runner:configured.icon=="enemy_runner")
+                p.drawPolygon(triangle);
+            else
+                p.drawEllipse(center,9,9);
+            if(!configured.name.isEmpty())p.drawText(QRectF(center+QPointF(-45,9),QSizeF(90,18)),Qt::AlignCenter,configured.name);
+            const auto health=qBound(0.,double(e.health)/qMax(1.,e.maxHealth),1.);
+            p.setPen(QPen(QColor("#c3ced8"),3));
+            p.drawLine(center+QPointF(-12,-17),center+QPointF(12,-17));
+            p.setPen(QPen(QColor("#a23039"),3));
+            p.drawLine(center+QPointF(-12,-17),center+QPointF(-12+24*health,-17));
+        }
+        for(const auto& b:frame.bullets) {
+            if(b.source) {
+                if(rotating())continue;
+                const auto source=screenPosition(*b.source);
+                const auto target=entityPosition(b.position);
+                const QLineF shot(source,target);
+                p.setPen(QPen(QColor("#2563a8"),2,Qt::DashLine));
+                p.drawLine(shot.pointAt(.22),shot.pointAt(.87));
+                p.setPen(QPen(QColor("#2563a8"),5,Qt::SolidLine,Qt::RoundCap));
+                p.drawPoint(shot.pointAt(.70));
+                continue;
+            }
+            p.setPen(QPen(QColor("#2563a8"),5,Qt::SolidLine,Qt::RoundCap));
+            p.drawPoint(entityPosition(b.position));
+        }
+        p.setBrush(QColor("#f8fafc"));
+        p.setPen(QPen(QColor("#26384a"),2));
+        const auto drawSpawn=[&](QPointF spawn) {
+            const auto center=screenPosition(spawn);
+            const QRectF bounds(center.x()-21,center.y()-21,42,42);
+            p.drawEllipse(bounds);
+            p.drawText(bounds,Qt::AlignCenter,QStringLiteral("起"));
+        };
+        const auto drawPortal=[&](const Portal& portal) {
+            const auto center=screenPosition(portal.cell);
+            const QRectF bounds(center.x()-20,center.y()-20,40,40);
+            p.setPen(QPen(portal.pair==0?QColor("#087b80"):QColor("#653fa5"),2));
+            p.drawRect(bounds);
+            p.drawText(bounds,Qt::AlignCenter,QStringLiteral("%1%2").arg(portal.pair+1)
+                       .arg(portal.exit?QStringLiteral("出"):QStringLiteral("入")));
+        };
+        if(map.cube) {
+            const auto drawMarkers=[&](int step,qreal opacity) {
+                p.save();
+                p.setOpacity(opacity);
+                p.setPen(QPen(QColor("#26384a"),2));
+                const auto& network=CubeLayout::network(step);
+                drawSpawn(network[0].first());
+                drawSpawn(network[1].first());
+                p.restore();
+            };
+            const qreal progress=cubeProgress();
+            if(rotating())drawMarkers(previousCubeStep(),1-progress);
+            drawMarkers(frame.cubeStep,progress);
+        } else {
+            for(const auto& spawn:map.spawns)drawSpawn(spawn);
+            for(const auto& portal:map.portals)drawPortal(portal);
+        }
+        for(int i=0;i<map.barriers.size();++i) {
+            const auto center=screenPosition(map.barriers[i]);
+            const bool open=frame.gatesOpen.value(i,false);
+            p.setPen(QPen(QColor(open?"#277050":"#a23039"),3));
+            p.drawLine(center+QPointF(-21,-6),center+QPointF(-21,6));
+            p.drawLine(center+QPointF(21,-6),center+QPointF(21,6));
+            if(!open)
+                p.drawLine(center+QPointF(-21,0),center+QPointF(21,0));
+        }
+        const auto goal=screenPosition(map.goal);
+        const QRectF bounds(goal.x()-23,goal.y()-23,46,46);
+        p.setPen(QPen(QColor("#26384a"),2));
+        p.setBrush(QColor("#f8fafc"));
+        p.drawEllipse(bounds);
+        p.drawText(bounds,Qt::AlignCenter,QStringLiteral("☆"));
+        if(map.platforms) {
+            const auto pivot=screenPosition(map.platforms->pivot);
+            p.setPen(QPen(QColor("#2563a8"),2,Qt::DashLine));
+            p.setBrush(Qt::NoBrush);
+            p.drawEllipse(pivot,29,29);
+        }
+    }
+private:
+    QVariantAnimation rotation;
+    int cubeDirection=0;
+    std::array<QPainterPath,8> cubeRoads;
+
+    QPainterPath roadArea(const QVector<QVector<QPointF>>& paths,qreal width) const {
+        QPainterPathStroker stroker;
+        stroker.setWidth(width);stroker.setCapStyle(Qt::RoundCap);stroker.setJoinStyle(Qt::RoundJoin);
+        QPainterPath roads;
+        for(const auto& points:paths)
+            roads=roads.united(stroker.createStroke(gridTransform(map).map(roundedRoute(points))));
+        return roads.simplified();
+    }
+    void paintRoadArea(QPainter& p,const QPainterPath& area) const {
+        p.setPen(QPen(QColor("#8193a6"),2));
+        p.setBrush(QColor("#eef2f7"));
+        p.drawPath(area);
+    }
+    void drawRoads(QPainter& p,const QVector<QVector<QPointF>>& paths,qreal width) const {
+        paintRoadArea(p,roadArea(paths,width));
+    }
+    qreal cubeProgress() const {return rotating()?rotation.currentValue().toReal():1.;}
+    int previousCubeStep() const {return CubeLayout::wrap(frame.cubeStep-cubeDirection);}
+
+    QTransform cubeMotion(int slot,qreal progress,qreal lift) const {
+        if(!rotating() || slot<0 || slot==CubeLayout::core)return {};
+        const auto end=screenPosition(CubeLayout::center(slot));
+        const auto start=screenPosition(CubeLayout::center(CubeLayout::wrap(slot-cubeDirection)));
+        const QPointF slide=end-start;
+        QPointF outward(slide.y(),-slide.x());
+        outward/=QLineF(start,end).length();
+        const auto pivot=screenPosition(CubeLayout::center(CubeLayout::core));
+        if(QPointF::dotProduct(outward,(start+end)/2-pivot)<0)outward=-outward;
+        const auto position=QLineF(start,end).pointAt(progress)+outward*(23*lift);
+        QTransform transform;
+        transform.translate(position.x(),position.y());
+        transform.rotate(-90*cubeDirection*(1-progress));
+        transform.translate(-end.x(),-end.y());
+        return transform;
+    }
+    void drawCubeConnections(QPainter& p,int step,qreal opacity) const {
+        p.save();
+        p.setOpacity(opacity);
+        paintRoadArea(p,cubeRoads[step]);
+        if(step<7) {
+            const auto& next=CubeLayout::network(step+1);
+            p.setPen(QPen(QColor("#653fa5"),2,Qt::DashLine));
+            p.setBrush(Qt::NoBrush);
+            for(int i=0;i<2;++i)
+                p.drawEllipse(screenPosition(next[i].first()),12,12);
+        }
+        p.restore();
+    }
+    void drawCube(QPainter& p) const {
+        constexpr qreal half=CubeLayout::side*58/2.;
+        const qreal progress=cubeProgress();
+        const qreal lift=rotating()?qSin(progress*3.141592653589793):0.;
+        const auto pivot=screenPosition(CubeLayout::center(CubeLayout::core));
+        const qreal boardHalf=half*3;
+        const QRectF board(pivot-QPointF(boardHalf,boardHalf),QSizeF(boardHalf*2,boardHalf*2));
+        p.fillRect(board,QColor("#e9eff5"));
+        for(int slot=0;slot<=CubeLayout::core;++slot) {
+            const int piece=slot==CubeLayout::core?slot:CubeLayout::pieceAt(slot,frame.cubeStep);
+            const auto center=screenPosition(CubeLayout::center(slot));
+            const auto motion=cubeMotion(slot,progress,lift);
+            const auto movingCenter=motion.map(center);
+            const qreal inset=slot==CubeLayout::core?0:45*lift;
+            const qreal extent=half-inset;
+            const QRectF bounds(movingCenter-QPointF(extent,extent),QSizeF(extent*2,extent*2));
+            const QColor fill(slot==CubeLayout::core?"#e8eef5":piece%2==0?"#f8fafc":"#f0f4f8");
+            p.setPen(QPen(QColor("#9aabb9"),slot==CubeLayout::core?2.4:1.25));
+            p.setBrush(fill);
+            p.drawRoundedRect(bounds,inset*.18,inset*.18);
+            p.save();
+            p.setClipRect(bounds);
+            if(slot!=CubeLayout::core) {
+                p.setWorldTransform(motion,true);
+                const auto offset=QPointF(-half+12,-half+72)*(1-.58*lift);
+                const auto corner=center+CubeLayout::quarterTurn(offset,frame.cubeStep);
+                p.setOpacity(1-.45*lift);
+                p.setPen(QPen(QColor("#889ba9"),1.6,Qt::SolidLine,Qt::RoundCap));
+                p.drawLine(corner,corner+CubeLayout::quarterTurn({13,0},frame.cubeStep));
+                p.drawLine(corner,corner+CubeLayout::quarterTurn({0,13},frame.cubeStep));
+            }
+            p.restore();
+        }
+        if(rotating())drawCubeConnections(p,previousCubeStep(),1-progress);
+        drawCubeConnections(p,frame.cubeStep,progress);
+        // These sockets are anchored to the board, even during a turn.
+        p.setPen(QPen(QColor("#64758b"),1.5));
+        p.setBrush(QColor("#f8fafc"));
+        for(int slot=0;slot<CubeLayout::core;++slot) {
+            for(int y:{-2,2})for(int x:{-2,2}) {
+                const QPoint cell=CubeLayout::center(slot)+QPoint(x,y);
+                const bool occupied=std::any_of(frame.obstacles.cbegin(),frame.obstacles.cend(),
+                    [cell](const Obstacle& obstacle){return obstacle.cell==cell;})
+                    || std::any_of(frame.towers.cbegin(),frame.towers.cend(),
+                    [cell](const Tower& tower){return tower.cell==cell;});
+                if(!occupied)p.drawEllipse(screenPosition(cell),5,5);
+            }
+        }
+    }
+
+    void drawOuterBuildRows(QPainter& p) const {
+        p.setPen(QPen(QColor("#8193a6"),1.5,Qt::DashLine));
+        p.setBrush(Qt::NoBrush);
+        for(int row:{0,map.rows-1}) {
+            const auto left=screenPosition({0,qreal(row)});
+            const auto right=screenPosition({qreal(map.columns-1),qreal(row)});
+            p.drawRect(QRectF(left-QPointF(26,26),right+QPointF(26,26)));
+        }
+    }
+    QPointF platformPosition(QPoint finalCell) const {
+        const auto end=screenPosition(finalCell);
+        if(!rotating())return end;
+        const auto start=screenPosition(map.platforms->opposite(finalCell));
+        return QLineF(start,end).pointAt(rotation.currentValue().toReal());
+    }
+    void drawPlatforms(QPainter& p) const {
+        const auto& platforms=*map.platforms;
+        const auto pivot=screenPosition(platforms.pivot);
+        p.setPen(QPen(QColor("#2563a8"),3));
+        p.setBrush(QColor("#e8f2ff"));
+        for(const auto& strip:platforms.strips) {
+            const auto left=platformPosition(frame.platformsFlipped?platforms.opposite(strip.topLeft()):strip.topLeft());
+            const auto right=platformPosition(frame.platformsFlipped?platforms.opposite(strip.topRight()):strip.topRight());
+            const QRectF deck(left-QPointF(24.5,24.5),right+QPointF(24.5,24.5));
+            const QPointF joint(pivot.x()<deck.center().x()?deck.left():deck.right(),deck.center().y());
+            p.drawLine(pivot,joint);
+            p.drawRect(deck);
+        }
+    }
+};
+
+class MapView : public QGraphicsView {
+public:
+    explicit MapView(QGraphicsScene* scene):QGraphicsView(scene) {
+        setFrameShape(QFrame::NoFrame);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        connect(scene,&QGraphicsScene::sceneRectChanged,this,[this](const QRectF& bounds){
+            fitInView(bounds,Qt::KeepAspectRatio);
+        });
+    }
+    void resizeEvent(QResizeEvent* event) override {
+        QGraphicsView::resizeEvent(event);
+        fitInView(sceneRect(),Qt::KeepAspectRatio);
+    }
+};
+
+static QString stageName(int level){
+    return level==2?QStringLiteral("双翼回廊"):QStringLiteral("溪谷折径");
+}class GardenMenu : public QWidget {
+    QPixmap cover;
+    QVector<QPair<QPushButton*,QRectF>> hotspots;
+    QRectF artworkRect() const {
+        QSizeF scaled=cover.size();
+        scaled.scale(size(),Qt::KeepAspectRatio);
+        return {(width()-scaled.width())/2,(height()-scaled.height())/2,scaled.width(),scaled.height()};
+    }
+    void positionButtons(){
+        const auto r=artworkRect();
+        for(const auto& [button,area]:hotspots)
+            button->setGeometry(QRectF(r.x()+r.width()*area.x(),r.y()+r.height()*area.y(),
+                                       r.width()*area.width(),r.height()*area.height()).toAlignedRect());
+    }
+public:
+    explicit GardenMenu(const QString& resource):cover(resource){
+        if(resource!=":/menu/levels.png" || cover.isNull())return;
+        // Reuse the card background immediately above the baked-in lettering.
+        const QPixmap original=cover;
+        QPainter painter(&cover);
+        painter.scale(cover.width()/1670.,cover.height()/942.);
+        QFont font("Microsoft YaHei UI");
+        font.setPixelSize(70);font.setWeight(QFont::Bold);
+        painter.setFont(font);painter.setPen(QColor("#99521a"));
+        for(int level:{2,3}){
+            const int x=level==2?681:1106;
+            QRectF textArea(x,452,321,91);
+            painter.drawPixmap(textArea,original,QRectF(x*original.width()/1670.,442*original.height()/942.,
+                               321*original.width()/1670.,7*original.height()/942.));
+            painter.drawText(textArea,Qt::AlignCenter,stageName(level));
+        }
+    }
+    void bind(QPushButton* button,QRectF area){hotspots.append({button,area});positionButtons();}protected:
+    void resizeEvent(QResizeEvent* e) override {QWidget::resizeEvent(e);positionButtons();}
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        if(!cover.isNull()){
+            p.fillRect(rect(),QColor("#233b38"));
+            p.setRenderHint(QPainter::SmoothPixmapTransform);
+            p.drawPixmap(artworkRect(),cover,cover.rect());
+            return;
+        }
+        p.setRenderHint(QPainter::Antialiasing);
+        p.scale(width()/1280.,height()/760.);
+        Art::gardenSky(p);        Art::carrot(p,{200,510},1.15);
+        Art::star(p,{360,230},13,QColor("#ffe789"));
+        Art::star(p,{926,332},10,QColor("#fff4c4"));
+    }
+};
+class InterfaceWindow : public QWidget {
+public:
+    CommandHandler onCommand;
+    QStackedWidget* pages=new QStackedWidget;
+    MapScene* scene=new MapScene;
+    QPushButton *playButton,*startButton,*nextButton,*pauseButton,*speedButton,*upgradeButton,*sellButton;
+    QPushButton *platformMapButton,*cubeMapButton;
+    QPushButton *restartButton,*demoWinButton,*demoLoseButton,*demoExitButton;
+    QVector<QPushButton*> towerButtons;
+    QLabel *hud,*selection,*notice,*resultTitle,*resultSummary;
+
+    bool contract=false; std::function<bool()> closePending;
+    InterfaceWindow(bool useContract=false) : contract(useContract) {
+        scene->setParent(this);
+        setWindowTitle(QStringLiteral("春芽秘径 · 界面组演示"));
+        resize(1260,710);setMinimumSize(970,650);
+        setStyleSheet(
+            "QWidget{font:15px 'Microsoft YaHei UI';color:#244d43;background:#f7f1d8;}"
+            "QPushButton{background:#ffdc8d;border:1px solid #d7ba7c;border-radius:12px;padding:10px;}"
+            "QPushButton:hover{background:#ffedbc;}QPushButton:disabled{background:#d9dbd3;color:#85897e;border-color:#c2c7b9;}"
+            "QLabel{background:transparent;}QLabel#title{font-size:46px;font-weight:800;}"
+            "QGraphicsView{background:#f8fafc;border:1px solid #d7dee8;}");
+        auto root=new QVBoxLayout(this);
+        root->setContentsMargins(0,0,0,0);
+        root->addWidget(pages);
+        setWindowTitle("保卫萝卜");
+        const QString gardenStyle =
+            "QLabel{background:transparent;color:#315534;font:900 48px 'Microsoft YaHei UI';}"
+            "QPushButton{background:#ffcf64;color:#593815;border:3px solid #925524;"
+            "border-bottom:6px solid #925524;border-radius:24px;padding:10px 36px;font:bold 22px 'Microsoft YaHei UI';}"
+            "QPushButton:hover{background:#ffe398;} QPushButton:pressed{background:#ffb643;}";
+        auto menu=new GardenMenu(":/menu/cover.png");
+        menu->setStyleSheet(gardenStyle);
+        auto choose=new GardenMenu(contract?QString():QString(":/menu/levels.png"));
+        choose->setStyleSheet(gardenStyle);
+        playButton=new QPushButton(menu);
+        playButton->setAccessibleName("开始游戏");
+        playButton->setCursor(Qt::PointingHandCursor);
+        playButton->setStyleSheet("QPushButton{background:transparent;border:none;}"
+                                  "QPushButton:hover{background:rgba(255,255,255,16);border-radius:40px;}"
+                                  "QPushButton:pressed{background:rgba(120,65,0,28);}"
+                                  "QPushButton:focus{border:2px dashed #fff6cd;border-radius:40px;}");
+        connect(playButton,&QPushButton::clicked,this,[this,choose]{pages->setCurrentWidget(choose);});
+        menu->bind(playButton,{0.3465,0.622,0.3124,0.172});
+        pages->addWidget(menu);        auto choices=new QVBoxLayout(choose);
+        choices->setAlignment(contract?Qt::AlignCenter:(Qt::AlignTop|Qt::AlignLeft));
+        choices->setContentsMargins(16,16,16,16);
+        const auto levelButton=[&](int level,const QString& name,int x,int width){
+            auto button=new QPushButton(choose);
+            button->setAccessibleName(name);
+            button->setCursor(Qt::PointingHandCursor);
+            if(contract){
+                button->setText(name);
+                choices->addWidget(button);
+                button->setVisible(level==1);
+            } else {
+                button->setStyleSheet(playButton->styleSheet());
+                choose->bind(button,{x/1670.,337/942.,width/1670.,365/942.});
+            }
+            connect(button,&QPushButton::clicked,this,[this,level]{currentLevel=level;setWindowTitle(level==1?QStringLiteral("保卫萝卜"):QStringLiteral("保卫萝卜 · ")+stageName(level));request(Action::Start);});
+            return button;
+        };
+        startButton=levelButton(1,contract?"林间小道":"春芽秘径",214,400);
+        platformMapButton=levelButton(2,stageName(2),639,403);
+        cubeMapButton=levelButton(3,stageName(3),1067,404);
+        auto back=addButton(choices,"返回首页",[this,menu]{pages->setCurrentWidget(menu);});
+        back->setStyleSheet("QPushButton{background:#fff1cd;color:#754023;border:1px solid #cd934c;border-radius:14px;padding:5px 13px;}");        auto game=new QWidget;
+        auto gameLayout=new QVBoxLayout(game);
+        auto toolbar=new QHBoxLayout;
+        hud=new QLabel;toolbar->addWidget(hud,1);
+        pauseButton=addButton(toolbar,QStringLiteral("暂停"),[this]{request(latest.paused?Action::Resume:Action::Pause);});
+        speedButton=addButton(toolbar,QStringLiteral("×1"),[this]{request(Action::Speed);});
+        nextButton=addButton(toolbar,QStringLiteral("开始下一波"),[this]{request(Action::NextWave);});
+        addButton(toolbar,QStringLiteral("返回菜单"),[this]{request(Action::Quit);pages->setCurrentIndex(0);});
+        gameLayout->addLayout(toolbar);
+        auto body=new QHBoxLayout;
+        body->addWidget(new MapView(scene),1);
+        auto panel=new QWidget;panel->setFixedWidth(238);
+        sidebar=new QVBoxLayout(panel);
+        auto towerTitle=new QLabel(QStringLiteral("炮台选择"));towerTitle->setStyleSheet("font-size:23px;font-weight:700;");
+        sidebar->addWidget(towerTitle);
+        selection=new QLabel(QStringLiteral("点击地图上的空地或炮台"));
+        selection->setWordWrap(true);sidebar->addWidget(selection);
+        towerList=new QVBoxLayout;sidebar->addLayout(towerList);
+        upgradeButton=addButton(sidebar,QStringLiteral("升级"),[this]{request(Action::Upgrade);});
+        sellButton=addButton(sidebar,QStringLiteral("铲除 / 出售"),[this]{request(Action::Sell);});
+        addButton(sidebar,QStringLiteral("退出当前选择"),[this]{scene->selected.reset();refreshSelection();scene->update();});
+        cubeStatus=new QLabel;
+        cubeStatus->setWordWrap(true);
+        sidebar->addWidget(cubeStatus);
+        cubeStatus->hide();
+        sidebar->addStretch();
+        if(!contract)sidebar->addWidget(new QLabel(QStringLiteral("假数据流程演示")));
+        demoWinButton=addButton(sidebar,QStringLiteral("预览通关结算"),[this]{receiveEvent({EventKind::Result,QStringLiteral("假数据通关演示"),true});});
+        demoLoseButton=addButton(sidebar,QStringLiteral("预览失败结算"),[this]{receiveEvent({EventKind::Result,QStringLiteral("假数据失败演示"),false});});
+        demoExitButton=addButton(sidebar,QStringLiteral("模拟引擎退出"),[this]{engineExited();});
+        if(contract){demoWinButton->hide();demoLoseButton->hide();demoExitButton->hide();} body->addWidget(panel);gameLayout->addLayout(body,1);
+        notice=new QLabel;notice->setWordWrap(true);gameLayout->addWidget(notice);
+        pages->addWidget(game);
+
+        auto result=new QWidget;auto resultLayout=new QVBoxLayout(result);
+        resultLayout->setContentsMargins(250,90,250,90);resultLayout->addStretch();
+        resultTitle=new QLabel;resultTitle->setObjectName("title");resultTitle->setAlignment(Qt::AlignCenter);
+        resultLayout->addWidget(resultTitle);
+        resultSummary=new QLabel;resultSummary->setWordWrap(true);resultSummary->setAlignment(Qt::AlignCenter);
+        resultLayout->addWidget(resultSummary);
+        restartButton=addButton(resultLayout,QStringLiteral("再玩一次"),[this]{request(Action::Start);});
+        addButton(resultLayout,QStringLiteral("返回主菜单"),[this]{pages->setCurrentIndex(0);});
+        resultLayout->addStretch();pages->addWidget(result);pages->addWidget(choose);
+
+        scene->cellClicked=[this](QPoint cell){scene->selected=cell;refreshSelection();scene->update();};
+        scene->pivotClicked=[this]{
+            if(canEdit() && scene->map.platforms
+               && latest.platformsFlipped==scene->frame.platformsFlipped)
+                request(Action::RotatePlatforms);
+        };
+        scene->rotationFinished=[this]{refreshSelection();};
+        connect(&paintTimer,&QTimer::timeout,this,[this]{presentLatest();});
+        paintTimer.start(30);
+        refreshSelection();
+    }
+    void resetContractGame(){
+        available=false;dirty=false;latest=Frame{};
+        scene->selected.reset();
+        scene->setMap(Map{});scene->setFrame(latest);
+        receiveConfig({});
+        hud->clear();notice->clear();selection->clear();
+        resultTitle->clear();resultSummary->clear();
+    }
+    void receiveMap(const Map& value) {
+        scene->setMap(value);
+        cubeStatus->setVisible(value.cube);
+    }
+    void receiveConfig(const QVector<TowerType>& value,const QHash<QString,EnemyType>& enemies={}) {
+        scene->enemyTypes=enemies;
+        scene->towerIcons.clear();
+        for(const auto& tower:value)scene->towerIcons.insert(tower.id,tower.icon);
+        types=value;
+        qDeleteAll(towerButtons);towerButtons.clear();
+        for(const auto& type:types) {
+            auto button=addButton(towerList,type.name+QStringLiteral(" · %1 金币").arg(type.buildCost),[this,id=type.id]{
+                Command c{Action::Build};c.towerType=id;
+                if(scene->selected)c.cell=*scene->selected;
+                send(c);
+            });
+            towerButtons.append(button);
+        }
+        refreshSelection();
+    }
+    // Bridge callbacks replace this value. Rendering happens on the 30 ms UI timer.
+    void receiveFrame(const Frame& frame) {latest=frame;dirty=true;}
+    void receiveEvent(const Event& event) {
+        notice->setText(event.message);
+        if(event.kind==EventKind::Result) {
+            presentLatest();
+            resultTitle->setText(event.won?QStringLiteral("守护成功"):QStringLiteral("守护失败"));
+            resultSummary->setText(QStringLiteral("%1\n波次 %2 / %3    生命 %4    金币 %5")
+                .arg(event.message).arg(latest.wave).arg(latest.totalWaves).arg(latest.health).arg(latest.gold));
+            pages->setCurrentIndex(2);
+        }
+    }
+    void engineExited() {
+        available=false;
+        notice->setText(QStringLiteral("引擎已退出。点击「重新开始」恢复演示。"));
+        nextButton->setText(QStringLiteral("重新开始"));nextButton->setEnabled(true);
+        pauseButton->setEnabled(false);speedButton->setEnabled(false);refreshSelection();
+    }
+    bool gameActive() const {return available && pages->currentIndex()==1;}
+    void gameStarted() {
+        available=true;scene->selected.reset();pages->setCurrentIndex(1);
+        if(scene->map.cube)
+            notice->setText(QStringLiteral("怪物从两处入口分流，沿主路或外围支路进攻。"));
+        else if(scene->map.platforms)
+            notice->setText(QStringLiteral("最上行、最下行和蓝框内可建塔。点击星星外的转轴圆环，上下换位。"));
+        else
+            notice->setText(QStringLiteral("假数据已加载。点击空地选择炮台，使用「开始下一波」预览三波及结算。"));
+        dirty=true;
+    }
+    void presentLatest() {
+        if(!dirty)return;
+        dirty=false;scene->setFrame(latest);
+        hud->setText(QStringLiteral("金币 %1    生命 %2 / %3    第 %4 / %5 波")
+            .arg(latest.gold).arg(latest.health).arg(latest.maxHealth).arg(latest.wave).arg(latest.totalWaves));
+        pauseButton->setText(latest.paused?QStringLiteral("继续"):QStringLiteral("暂停"));
+        pauseButton->setEnabled(available);speedButton->setEnabled(available);
+        speedButton->setText(QStringLiteral("×%1").arg(latest.speed));
+        nextButton->setText(!available?QStringLiteral("重新开始"):
+            scene->map.cube?QStringLiteral("波次自动推进"):QStringLiteral("开始下一波"));
+        nextButton->setEnabled(!available || (latest.canNextWave && !latest.paused));
+        refreshSelection();
+    }
+private:
+    Frame latest;
+    QVector<TowerType> types;
+    QVBoxLayout *sidebar,*towerList;
+    QLabel* cubeStatus;
+    QTimer paintTimer;
+    int currentLevel=1;
+    bool available=true,dirty=false;
+    template<class Layout,class Callback>
+    QPushButton* addButton(Layout* layout,const QString& title,Callback callback) {
+        auto button=new QPushButton(title);
+        layout->addWidget(button);connect(button,&QPushButton::clicked,this,callback);return button;
+    }
+    const Tower* selectedTower() const {
+        if(!scene->selected)return nullptr;
+        for(const auto& tower:latest.towers)if(tower.cell==*scene->selected)return &tower;
+        return nullptr;
+    }
+    bool buildableSelection() const {
+        if(!scene->selected || !scene->map.canBuild(*scene->selected,latest.platformsFlipped)
+           || selectedTower())return false;
+        for(const auto& obstacle:latest.obstacles)
+            if(QRect(obstacle.cell,QSize(obstacle.size,obstacle.size)).contains(*scene->selected))return false;
+        return true;
+    }
+    bool canEdit() const {
+        return gameActive() && (contract || !latest.paused) && !scene->rotating();
+    }
+    void refreshSelection() {
+        const auto tower=selectedTower();
+        const bool active=canEdit();
+        for(int i=0;i<towerButtons.size();++i)
+            towerButtons[i]->setEnabled(active && (contract?scene->selected.has_value():(buildableSelection() && latest.gold>=types[i].buildCost)));
+        upgradeButton->setEnabled(active && tower && (contract?true:(tower->upgradeCost>0 && latest.gold>=tower->upgradeCost)));
+        sellButton->setEnabled(active && tower);
+        if(scene->map.cube) {
+            QString status=QStringLiteral("魔方布局 %1 / 8").arg(latest.cubeStep+1);
+            if(!available)status+=QStringLiteral("\n自动旋转已停止");
+            else if(latest.cubeSecondsLeft>=0) {
+                auto countdown=latest.cubeStep==7?QStringLiteral("\n本轮剩余 %1 秒")
+                                                  :QStringLiteral("\n下次旋转 %1 秒");
+                if(latest.paused)countdown=QStringLiteral("\n已暂停 · 剩余 %1 秒");
+                status+=countdown.arg(latest.cubeSecondsLeft);
+            }
+            if(latest.cubeStep<7)status+=QStringLiteral("\n紫色虚圈标出下轮入口");
+            cubeStatus->setText(status);
+        }
+        upgradeButton->setText(tower?QStringLiteral("升级 · %1 金币").arg(tower->upgradeCost):QStringLiteral("升级"));
+        sellButton->setText(tower?QStringLiteral("铲除 · 返 %1 金币").arg(tower->refund):QStringLiteral("铲除 / 出售"));
+        if(contract){upgradeButton->setText("升级");sellButton->setText("出售");} if(tower)selection->setText(QStringLiteral("炮台 %1 · %2 级").arg(tower->id).arg(tower->level));
+        else if(contract && scene->selected)selection->setText(QString("已选格子 (%1, %2)").arg(scene->selected->x()).arg(scene->selected->y()));
+        else if(scene->selected)selection->setText(buildableSelection()?QStringLiteral("当前地块可建造"):QStringLiteral("当前地块不可建造"));
+        else if(scene->map.cube)selection->setText(QStringLiteral("点击地图上的圆点建塔"));
+        else selection->setText(scene->map.platforms
+            ?QStringLiteral("点击蓝框或地图最上、最下行建塔。点击中央圆环旋转。")
+            :QStringLiteral("点击地图上的空地或炮台"));
+    }
+    void request(Action action) {
+        if(!available && action==Action::NextWave)action=Action::Start;
+        Command c{action};c.wave=latest.wave+1;c.speed=int(latest.speed)%3+1;
+        if(scene->selected)c.cell=*scene->selected;
+        if(const auto tower=selectedTower())c.towerId=tower->id;
+        send(c);
+    }
+    void send(Command command) {
+        command.level=currentLevel;
+        if(onCommand)onCommand(command);
+        else notice->setText(QStringLiteral("等待搭桥组连接"));
+    }
+    void closeEvent(QCloseEvent* event) override {
+        bool pending=closePending && closePending();request(Action::Quit);if(pending)event->ignore();else event->accept();
+    }
+};
+
+// Local UI fixture provider. The bridge team can replace this callback binding.
+// The cube map also has a local playable mode for testing the layout.
+class DemoData {
+public:
+    static constexpr int cubePeriodMs=8000;
+    explicit DemoData(InterfaceWindow& window,int rotationPeriodMs=cubePeriodMs)
+        :ui(window),rotationPeriodMs(rotationPeriodMs) {
+        ui.onCommand=[this](const Command& command){handle(command);};
+        cubeTimer.setInterval(50);
+        cubeTimer.setTimerType(Qt::PreciseTimer);
+        QObject::connect(&cubeTimer,&QTimer::timeout,&ui,[this]{tickCube();});
+    }
+    QVector<Command> commands;
+private:
+    InterfaceWindow& ui;
+    Frame frame;
+    Map map;
+    int previewWave=1;
+    int nextTowerId=1;
+    const int rotationPeriodMs;
+    QTimer cubeTimer;
+    QElapsedTimer cubeClock;
+    qint64 cubeRemainingMs=0;
+    struct CubeRaider {
+        Enemy enemy;
+        int route;
+        double entersAt;
+        double travelTime;
+        bool active=false;
+    };
+    struct CubeTravel {
+        QPainterPath path;
+        qreal length;
+    };
+    QVector<CubeRaider> cubeRaiders;
+    std::array<CubeTravel,CubeLayout::routeCount> cubeRoutes;
+    qint64 nextVolleyMs=0;
+
+    void loadOriginalMap() {
+        const Level original;
+        map.paths={{{0,1},{9,1}},{{11,8},{17,8},{17,4},{9,4}},
+                   {{0,8},{8,8}},{{12,1},{17,1},{17,4},{9,4}},
+                   {{0,1},{4,1},{4,4},{9,4}},
+                   {{0,8},{3,8},{3,6},{9,6},{9,4}},
+                   {{14,4},{14,6},{9,6}}};
+        map.spawns={original.gates[0],original.gates[1]};map.goal=original.goal;
+        for(int i=0;i<2;++i) {
+            map.portals.append({original.in[i],i,false});
+            map.portals.append({original.out[i],i,true});
+        }
+        for(const auto& barrier:original.barriers)
+            map.barriers.append(gridTransform(map).inverted().map(barrier.pos));
+        frame.gatesOpen={true,false,true};
+        for(int y=0;y<map.rows;++y)for(int x=0;x<map.columns;++x) {
+            if(original.buildable({x,y}))map.buildable.append({x,y});
+        }
+        for(const auto& obstacle:original.obstacles)
+            frame.obstacles.append({obstacle.cell,obstacle.kind,obstacle.size(),180,180});
+        frame.enemies={{"e1",MonsterKind::Normal,{3,1},90,90},
+                       {"e2",MonsterKind::Runner,{2,8},65,65}};
+    }
+    void loadPlatformMap() {
+        map.goal={9,4.5};
+        map.spawns={{0,1},{18,1},{0,8},{18,8}};
+        map.portals={{{9,1},0,false},{{0,4.5},0,true},{{9,8},1,false},{{18,4.5},1,true}};
+        for(int i=0;i<4;++i){
+            const auto spawn=map.spawns[i];
+            const auto entrance=map.portals[i<2?0:2].cell;
+            const auto exit=map.portals[i<2?1:3].cell;
+            const double x=i%2?11:7;
+            const double y=i<2?2.5:6.5;
+            addRoute({{spawn,entrance},{exit,map.goal}});
+            addRoute({{spawn,{x,spawn.y()},{x,y},{9,y},map.goal}});
+        }
+        map.platforms=PlatformLayout{map.goal,{{0,3,7,1},{12,6,7,1}}};        for(int x=0;x<map.columns;++x) {
+            map.buildable.append({x,0});
+            map.buildable.append({x,map.rows-1});
+        }
+        const int bottom=map.rows-1;
+        frame.obstacles={
+            {{2,0},ObstacleKind::SmallRock,1,80,80},
+            {{8,0},ObstacleKind::Fence,1,60,60},
+            {{13,0},ObstacleKind::Well,1,100,100},
+            {{17,0},ObstacleKind::SmallRock,1,80,80},
+            {{1,bottom},ObstacleKind::Fence,1,60,60},
+            {{6,bottom},ObstacleKind::Well,1,100,100},
+            {{11,bottom},ObstacleKind::SmallRock,1,80,80},
+            {{16,bottom},ObstacleKind::Fence,1,60,60},
+            {{5,0},ObstacleKind::Tree,1,100,100},{{14,bottom},ObstacleKind::SmallRock,1,80,80}
+        };
+        populatePlatformWave();
+    }
+    void populatePlatformWave() {
+        const int offset=previewWave-1;
+        frame.enemies={{"upper-left",MonsterKind::Normal,{3.+offset,1},90,90},
+                       {"upper-right",MonsterKind::Runner,{15.-offset,1},65,65},
+                       {"lower-left",MonsterKind::Runner,{4.+offset,8},65,65},
+                       {"lower-right",MonsterKind::Normal,{14.-offset,8},90,90}};
+    }
+    void loadCubeMap() {
+        map.columns=map.rows=CubeLayout::size;
+        map.goal=CubeLayout::center(CubeLayout::core);
+        map.cube=true;
+        frame.obstacles={
+            {{4,0},ObstacleKind::SmallRock,1,80,80},
+            {{10,4},ObstacleKind::Fence,1,60,60},
+            {{10,14},ObstacleKind::Well,1,100,100},
+            {{4,10},ObstacleKind::Fence,1,60,60},
+            {{0,4},ObstacleKind::SmallRock,1,80,80},
+            {{9,0},ObstacleKind::Fence,1,60,60},
+            {{14,0},ObstacleKind::Well,1,100,100},
+            {{0,14},ObstacleKind::SmallRock,1,80,80}
+        };
+        frame.health=frame.maxHealth=12;
+        frame.canNextWave=false;
+        startCubeRoute();
+    }
+    void startCubeRoute() {
+        const auto& network=CubeLayout::network(frame.cubeStep);
+        for(int i=0;i<int(network.size());++i) {
+            const auto path=roundedRoute(network[i]);
+            cubeRoutes[i]={path,path.length()};
+        }
+        cubeRemainingMs=rotationPeriodMs;
+        nextVolleyMs=0;
+        cubeRaiders.clear();
+        frame.enemies.clear();
+        frame.bullets.clear();
+        frame.wave=frame.cubeStep<2?1:frame.cubeStep<5?2:3;
+        const std::array<int,4> entryOrder{
+            CubeLayout::firstDetour,CubeLayout::secondDetour,CubeLayout::linkRoute,frame.cubeStep%2
+        };
+        for(int i=0;i<int(entryOrder.size());++i) {
+            const bool runner=i%2!=0;
+            const int health=runner?32+8*frame.wave:44+10*frame.wave;
+            const auto kind=runner?MonsterKind::Runner:MonsterKind::Normal;
+            const QString id=QStringLiteral("cube-%1-%2").arg(frame.cubeStep).arg(i);
+            const int route=entryOrder[i];
+            const double entersAt=.18+i*.105;
+            const double normalTravel=cubeRoutes[route].length/(runner?28.:20.4);
+            // Even the longer routes must finish before the board turns again.
+            const double travelTime=qMin(normalTravel,.98-entersAt);
+            cubeRaiders.append({{id,kind,{},health,health},route,entersAt,travelTime});
+        }
+        updateCubeCountdown();
+    }
+    using Route=QVector<QVector<QPointF>>;
+    QVector<Route> routes;
+    void addRoute(Route route){
+        routes.append(route);
+        for(const auto& leg:route)map.paths.append(leg);
+    }
+    void loadReturnMap(){
+        map.goal={2,6};map.spawns={{4,2},{1,4}};
+        map.portals={{{17,2},0,false},{{16,8},0,true}};
+        addRoute({{{4,2},{17,2}},{{16,8},{10,8},{10,6},map.goal}});
+        addRoute({{{1,4},{16,4},{16,6},map.goal}});
+        frame.obstacles={
+            {{2,1},ObstacleKind::Tree,2,180,180},{{7,0},ObstacleKind::LargeRock,2,180,180},
+            {{14,0},ObstacleKind::Tree,2,180,180},{{3,7},ObstacleKind::LargeRock,2,180,180},
+            {{17,7},ObstacleKind::Tree,2,180,180},
+            {{10,1},ObstacleKind::Fence,1,60,60},{{7,3},ObstacleKind::SmallRock,1,80,80},
+            {{14,3},ObstacleKind::Well,1,100,100},{{4,5},ObstacleKind::Fence,1,60,60},
+            {{8,7},ObstacleKind::SmallRock,1,80,80},{{17,6},ObstacleKind::SmallRock,1,80,80},
+            {{0,6},ObstacleKind::Well,1,100,100},{{11,5},ObstacleKind::SmallRock,1,80,80},
+            {{13,7},ObstacleKind::Fence,1,60,60},{{6,9},ObstacleKind::Fence,1,60,60},
+            {{18,3},ObstacleKind::SmallRock,1,80,80}
+        };        for(int y=0;y<map.rows;++y)for(int x=0;x<map.columns;++x){
+            bool road=false;
+            for(const auto& leg:map.paths)for(int i=1;i<leg.size();++i)
+                road |= QRect(leg[i-1].toPoint(),leg[i].toPoint()).normalized().contains({x,y});
+            if(!road)map.buildable.append({x,y});
+        }
+    }
+    void showRoutePreview(){
+        frame.bullets.clear();
+        if(map.platforms){populatePlatformWave();return;}
+        frame.enemies={{"upper",MonsterKind::Normal,{5.+previewWave,2},90,90},
+                       {"middle",MonsterKind::Runner,{2.+previewWave,4},65,65}};
+    }    void begin(int level) {
+        routes.clear();
+        cubeTimer.stop();
+        frame=Frame{};
+        map=Map{};
+        previewWave=1;
+        nextTowerId=1;
+        if(level==3) {
+            loadReturnMap();
+        }
+        else if(level==2)loadPlatformMap();
+        else loadOriginalMap();
+        if(!routes.isEmpty())showRoutePreview();
+        ui.receiveMap(map);
+        ui.receiveConfig({{"bottle",QStringLiteral("瓶子炮"),":/towers/bottle-1.png",100},
+                          {"fan",QStringLiteral("风扇"),":/towers/fan-1.png",130}});
+        ui.gameStarted();ui.receiveFrame(frame);
+        if(map.cube)resumeCubeClock();
+    }
+    // One illustrative volley per action. The engine will supply live shots and health.
+    void previewShots() {
+        frame.bullets.clear();
+        for(const auto& tower:frame.towers) {
+            Enemy* closest=nullptr;
+            qreal distance=0;
+            for(auto& enemy:frame.enemies) {
+                if(enemy.health<=0)continue;
+                if(map.platforms) {
+                    const auto pivotY=map.platforms->pivot.y();
+                    if((enemy.position.y()<pivotY)!=(tower.cell.y()<pivotY))continue;
+                }
+                const auto candidate=QLineF(tower.cell,enemy.position).length();
+                if(!closest || candidate<distance) {
+                    closest=&enemy;
+                    distance=candidate;
+                }
+            }
+            if(closest) {
+                frame.bullets.append({closest->position,QPointF(tower.cell)});
+                closest->health=qMax(0.,closest->health-8);
+            }
+        }
+        frame.enemies.removeIf([](const Enemy& enemy){return enemy.health==0;});
+    }
+    void rotatePlatforms() {
+        if(!map.platforms || frame.paused)return;
+        for(auto& tower:frame.towers)
+            if(map.platforms->contains(tower.cell,frame.platformsFlipped))
+                tower.cell=map.platforms->opposite(tower.cell);
+        frame.platformsFlipped=!frame.platformsFlipped;
+        previewShots();
+        ui.receiveFrame(frame);
+        ui.receiveEvent({EventKind::Notice,QStringLiteral("平台已上下换位。蓝色虚线表示示例炮台的射击方向。")});
+    }
+    void fireCubeTowers() {
+        frame.bullets.clear();
+        for(const auto& tower:frame.towers) {
+            const bool fan=tower.type=="fan";
+            const qreal range=cubeTowerRange(fan);
+            const int damage=fan?12+4*tower.level:18+6*tower.level;
+            CubeRaider* target=nullptr;
+            for(auto& raider:cubeRaiders) {
+                if(!raider.active || QLineF(tower.cell,raider.enemy.position).length()>range)continue;
+                if(!target || raider.entersAt+raider.travelTime<target->entersAt+target->travelTime)
+                    target=&raider;
+            }
+            if(!target)continue;
+            frame.bullets.append({target->enemy.position,QPointF(tower.cell)});
+            for(auto& raider:cubeRaiders) {
+                if(!raider.active)continue;
+                if(&raider!=target && (!fan || QLineF(target->enemy.position,raider.enemy.position).length()>1.2))
+                    continue;
+                raider.enemy.health=qMax(0.,raider.enemy.health-damage);
+                if(raider.enemy.health==0) {
+                    raider.active=false;
+                    frame.gold+=24;
+                }
+            }
+        }
+    }
+    void advanceCubeBattle() {
+        const qint64 elapsed=rotationPeriodMs-cubeRemainingMs;
+        const double fraction=double(elapsed)/rotationPeriodMs;
+        for(auto& raider:cubeRaiders) {
+            if(raider.enemy.health==0 || fraction<raider.entersAt)continue;
+            const double progress=(fraction-raider.entersAt)/raider.travelTime;
+            if(progress>=1) {
+                frame.health=qMax(0,frame.health-1);
+                raider.active=false;
+                raider.enemy.health=0;
+            } else {
+                raider.active=true;
+                const auto& route=cubeRoutes[raider.route];
+                raider.enemy.position=route.path.pointAtPercent(route.path.percentAtLength(progress*route.length));
+            }
+        }
+        if(elapsed>=nextVolleyMs) {
+            fireCubeTowers();
+            const qint64 interval=qRound64(rotationPeriodMs*.05);
+            nextVolleyMs=qMax(nextVolleyMs+interval,elapsed+1);
+        }
+        frame.enemies.clear();
+        for(const auto& raider:cubeRaiders)
+            if(raider.active)frame.enemies.append(raider.enemy);
+    }
+    void resumeCubeClock() {
+        cubeClock.start();
+        cubeTimer.start();
+    }
+    void advanceCubeClock() {
+        cubeRemainingMs=qMax<qint64>(0,cubeRemainingMs-qRound64(cubeClock.restart()*frame.speed));
+    }
+    void updateCubeCountdown() {
+        frame.cubeSecondsLeft=int((cubeRemainingMs+999)/1000);
+    }
+    void tickCube() {
+        if(!ui.gameActive()) {
+            cubeTimer.stop();
+            return;
+        }
+        advanceCubeClock();
+        advanceCubeBattle();
+        const bool routeDone=cubeRemainingMs==0;
+        if(frame.health==0 || (routeDone && frame.cubeStep==7)) {
+            cubeTimer.stop();
+            ui.receiveFrame(frame);
+            const bool won=frame.health>0;
+            ui.receiveEvent({EventKind::Result,won?QStringLiteral("守住了全部路线"):QStringLiteral("怪物突破了防线"),won});
+            return;
+        }
+        if(routeDone) {
+            ++frame.cubeStep;
+            frame.gold+=45;
+            startCubeRoute();
+            ui.receiveEvent({EventKind::Notice,frame.cubeStep==7
+                ?QStringLiteral("最后一轮进攻开始，留意两处入口。")
+                :QStringLiteral("道路已重新接通，留意新的岔口和汇合点。")});
+        }
+        updateCubeCountdown();
+        ui.receiveFrame(frame);
+    }
+    void handle(const Command& c) {
+        commands.append(c);
+        switch(c.action) {
+        case Action::Start:begin(c.level);break;
+        case Action::Build: {
+            const int price=c.towerType=="fan"?130:100;
+            if(map.cube && (!CubeLayout::canBuild(c.cell) || frame.gold<price
+                || std::any_of(frame.towers.begin(),frame.towers.end(),[&](const Tower& tower){return tower.cell==c.cell;})
+                || std::any_of(frame.obstacles.begin(),frame.obstacles.end(),[&](const Obstacle& obstacle){return obstacle.cell==c.cell;})))
+                break;
+            frame.towers.append({QString("demo-tower-%1").arg(nextTowerId++),c.towerType,c.cell,1,140,60});
+            if(!routes.isEmpty() || map.cube)frame.gold-=price;
+            else frame.gold=100;
+            if(map.platforms)previewShots();
+            ui.receiveFrame(frame);
+            ui.receiveEvent({EventKind::Notice,map.cube?QStringLiteral("已建塔。蓝色圆圈标出炮台射程。")
+                                                     :QStringLiteral("收到建塔操作，已返回示例炮台与金币状态")});
+            break;
+        }
+        case Action::Upgrade:
+            for(auto& tower:frame.towers)if(tower.id==c.towerId) {
+                if(!routes.isEmpty() || map.cube) {
+                    frame.gold-=tower.upgradeCost;
+                    ++tower.level;
+                    tower.upgradeCost=tower.level<3?200:0;
+                } else {
+                    tower.level=2;
+                    tower.upgradeCost=200;
+                    frame.gold=0;
+                }
+            }
+            ui.receiveFrame(frame);break;
+        case Action::Sell:
+            for(int i=0;i<frame.towers.size();++i)if(frame.towers[i].id==c.towerId) {
+                if(!routes.isEmpty() || map.cube)frame.gold+=frame.towers[i].refund;
+                frame.towers.removeAt(i);break;
+            }
+            if(map.platforms)previewShots();
+            else if(!map.cube)frame.gold=460;
+            ui.receiveFrame(frame);
+            ui.receiveEvent({EventKind::Notice,map.cube?QStringLiteral("炮台已出售，可以在另一处底座重新布防。")
+                                                     :QStringLiteral("收到出售操作，已返回示例空地与退款状态")});
+            break;
+        case Action::NextWave:
+            if(map.cube)break;
+            if(previewWave==3) {
+                ui.receiveEvent({EventKind::Result,QStringLiteral("三波假数据演示完成"),true});
+            } else {
+                ++previewWave;
+                frame.wave=previewWave;
+                frame.gold=previewWave==2?640:820;
+                frame.health=previewWave==2?18:16;
+                if(!routes.isEmpty()) {
+                    showRoutePreview();
+                    if(map.platforms)previewShots();
+                } else {
+                    frame.enemies={{"e3",MonsterKind::Normal,{17,3},60,90},
+                                   {"e4",MonsterKind::Runner,{17,5},40,65}};
+                    frame.bullets={{{16.6,3}}};
+                    frame.gatesOpen={previewWave==2,previewWave==3,previewWave==2};
+                }
+                ui.receiveFrame(frame);
+                ui.receiveEvent({EventKind::Wave,QStringLiteral("第 %1 波假数据已显示").arg(previewWave)});
+            }
+            break;
+        case Action::Pause:
+            if(cubeTimer.isActive()) {
+                advanceCubeClock();
+                cubeTimer.stop();
+                updateCubeCountdown();
+            }
+            frame.paused=true;
+            ui.receiveFrame(frame);
+            break;
+        case Action::Resume:
+            frame.paused=false;
+            if(map.cube && ui.gameActive())resumeCubeClock();
+            ui.receiveFrame(frame);
+            break;
+        case Action::Speed:
+            if(cubeTimer.isActive())tickCube();
+            frame.speed=c.speed;
+            ui.receiveFrame(frame);
+            break;
+        case Action::Quit:cubeTimer.stop();break;
+        case Action::RotatePlatforms:rotatePlatforms();break;
+        }
+    }
+};
+
+static void clickMap(MapScene* scene,QPointF cell) {
+    QGraphicsSceneMouseEvent event(QEvent::GraphicsSceneMousePress);
+    event.setButton(Qt::LeftButton);
+    event.setButtons(Qt::LeftButton);
+    event.setScenePos(scene->screenPosition(cell));
+    QApplication::sendEvent(scene,&event);
+}
+
+static void waitForEvents(int milliseconds) {
+    QEventLoop loop;
+    QTimer::singleShot(milliseconds,&loop,&QEventLoop::quit);
+    loop.exec();
+}
+
+template<class Condition>
+static bool waitFor(Condition condition,int timeoutMs) {
+    QEventLoop loop;
+    QTimer check;
+    QObject::connect(&check,&QTimer::timeout,&loop,[&]{
+        if(condition())loop.quit();
+    });
+    check.start(20);
+    QTimer::singleShot(timeoutMs,&loop,&QEventLoop::quit);
+    loop.exec();
+    return condition();
+}
+
+static bool waitForCubeStep(const InterfaceWindow& ui,int step,int timeoutMs) {
+    return waitFor([&]{return ui.scene->frame.cubeStep==step;},timeoutMs);
+}
+
+static bool verifyPlatformMap(InterfaceWindow& ui,DemoData& demo) {
+    ui.platformMapButton->click();ui.presentLatest();
+    if(demo.commands.last().level!=2 || !ui.scene->map.platforms || ui.scene->map.spawns.size()!=4)
+        return false;
+    for(const QPoint cell:{QPoint(4,0),QPoint(4,9),QPoint(4,6),QPoint(14,3)}) {
+        clickMap(ui.scene,cell);
+        if(!ui.towerButtons[0]->isEnabled())return false;
+    }
+    for(const QPoint cell:{QPoint(4,1),QPoint(4,3),QPoint(4,5),QPoint(14,6),QPoint(14,8)}) {
+        clickMap(ui.scene,cell);
+        if(ui.towerButtons[0]->isEnabled())return false;
+    }
+    for(const QPoint cell:{QPoint(2,0),QPoint(6,9)}) {
+        clickMap(ui.scene,cell);
+        if(ui.towerButtons[0]->isEnabled() || ui.towerButtons[1]->isEnabled())return false;
+    }
+    clickMap(ui.scene,{4,6});
+    ui.towerButtons[0]->click();ui.presentLatest();
+    const auto before=ui.scene->frame;
+    if(before.towers.size()!=1 || before.bullets.size()!=1 || before.bullets.first().position.y()!=8)
+        return false;
+    clickMap(ui.scene,ui.scene->map.platforms->pivot);ui.presentLatest();
+    const auto after=ui.scene->frame;
+    if(demo.commands.last().action!=Action::RotatePlatforms || !after.platformsFlipped
+       || !ui.scene->rotating() || after.towers.size()!=1 || after.bullets.size()!=1
+       || after.towers.first().id!=before.towers.first().id || after.towers.first().cell!=QPoint(4,3)
+       || after.bullets.first().position.y()!=1)
+        return false;
+    waitForEvents(500);
+    clickMap(ui.scene,{4,6});
+    if(ui.towerButtons[0]->isEnabled())return false;
+    clickMap(ui.scene,{14,6});
+    if(!ui.towerButtons[0]->isEnabled())return false;
+    ui.pauseButton->click();ui.presentLatest();
+    clickMap(ui.scene,ui.scene->map.platforms->pivot);
+    if(demo.commands.last().action!=Action::Pause)return false;
+    ui.pauseButton->click();ui.presentLatest();
+    clickMap(ui.scene,ui.scene->map.platforms->pivot);ui.presentLatest();
+    if(ui.scene->frame.platformsFlipped || ui.scene->frame.towers.first().cell!=QPoint(4,6)
+       || ui.scene->frame.bullets.first().position.y()!=8)
+        return false;
+    ui.demoWinButton->click();
+    ui.restartButton->click();ui.presentLatest();
+    return demo.commands.last().level==2 && ui.pages->currentIndex()==1
+        && !ui.scene->frame.platformsFlipped && ui.scene->frame.towers.isEmpty();
+}
+
+static bool verifyCubeMap(InterfaceWindow& ui,DemoData& demo,int periodMs) {
+    ui.cubeMapButton->click();ui.presentLatest();
+    const auto& map=ui.scene->map;
+    if(demo.commands.last().level!=3 || !map.cube || ui.scene->frame.cubeStep!=0)
+        return false;
+    const auto goal=map.goal;
+    const auto& firstRoute=CubeLayout::network(0).front();
+    for(int step=0;step<8;++step) {
+        const auto& network=CubeLayout::network(step);
+        const auto firstEntrance=network[0].first();
+        const auto secondEntrance=network[1].first();
+        if(firstEntrance==secondEntrance)return false;
+        for(const auto& path:network) {
+            if(path.size()<2 || path.last()!=goal
+                || (path.first()!=firstEntrance && path.first()!=secondEntrance))return false;
+            for(int i=1;i<path.size();++i)
+                if(path[i].x()!=path[i-1].x() && path[i].y()!=path[i-1].y())return false;
+        }
+        for(int lane=0;lane<2;++lane) {
+            const auto& ground=network[CubeLayout::firstDetour+lane];
+            if(ground.first()!=network[lane].first() || ground==network[lane])
+                return false;
+        }
+        const auto& next=CubeLayout::network(step+1);
+        for(int turn=0;turn<4;++turn) {
+            const auto samePath=[&](const auto& from,const auto& to) {
+                if(from.size()!=to.size())return false;
+                for(int i=0;i<from.size();++i)
+                    if(QLineF(goal+CubeLayout::quarterTurn(from[i]-goal,turn),to[i]).length()>.001)return false;
+                return true;
+            };
+            const auto samePair=[&](int first,int second) {
+                return samePath(network[0],next[first]) && samePath(network[1],next[second])
+                    && samePath(network[CubeLayout::firstDetour],next[CubeLayout::firstDetour+first])
+                    && samePath(network[CubeLayout::secondDetour],next[CubeLayout::firstDetour+second]);
+            };
+            if(samePath(network[CubeLayout::linkRoute],next[CubeLayout::linkRoute])
+                && (samePair(0,1) || samePair(1,0)))
+                return false;
+        }
+    }
+    clickMap(ui.scene,goal);
+    if(ui.towerButtons[0]->isEnabled())return false;
+    clickMap(ui.scene,{4,0});
+    if(ui.towerButtons[0]->isEnabled())return false;
+    clickMap(ui.scene,{0,0});
+    if(!ui.towerButtons[0]->isEnabled())return false;
+    ui.towerButtons[0]->click();ui.presentLatest();
+    if(ui.scene->frame.towers.size()!=1)return false;
+    const auto towerId=ui.scene->frame.towers.first().id;
+    ui.pauseButton->click();ui.presentLatest();
+    const int pausedSeconds=ui.scene->frame.cubeSecondsLeft;
+    waitForEvents(periodMs+100);
+    if(ui.scene->frame.cubeStep!=0 || ui.scene->frame.cubeSecondsLeft!=pausedSeconds)return false;
+    ui.pauseButton->click();ui.presentLatest();
+    if(!waitFor([&]{return !ui.scene->frame.bullets.isEmpty();},periodMs))return false;
+    bool sawLeftDetour=false,sawRightDetour=false;
+    if(!waitFor([&]{
+        for(const auto& enemy:ui.scene->frame.enemies) {
+            if(enemy.id=="cube-0-0" && qAbs(enemy.position.x()-2)<.01 && enemy.position.y()>8)
+                sawLeftDetour=true;
+            if(enemy.id=="cube-0-1" && qAbs(enemy.position.x()-12)<.01 && enemy.position.y()<6)
+                sawRightDetour=true;
+        }
+        return sawLeftDetour && sawRightDetour;
+    },periodMs))return false;
+    if(!waitFor([&]{
+        return std::any_of(ui.scene->frame.enemies.cbegin(),ui.scene->frame.enemies.cend(),[](const Enemy& enemy){
+            return enemy.id=="cube-0-2" && qAbs(enemy.position.y()-7)<.01
+                && enemy.position.x()>3 && enemy.position.x()<7;
+        });
+    },periodMs))return false;
+    if(!waitForCubeStep(ui,1,periodMs+1000))return false;
+    const auto turned=ui.scene->frame;
+    if(demo.commands.last().action!=Action::Resume || map.goal!=goal
+       || CubeLayout::network(1).front()==firstRoute || !ui.scene->rotating()
+       || turned.towers.first().cell!=QPoint(0,0) || turned.towers.first().id!=towerId
+       || ui.scene->selected!=QPoint(0,0)
+       || turned.obstacles.first().cell!=QPoint(4,0))
+        return false;
+    if(!waitFor([&]{return !ui.scene->rotating();},1500))return false;
+    clickMap(ui.scene,{0,0});
+    if(!ui.sellButton->isEnabled())return false;
+    clickMap(ui.scene,{4,0});
+    if(ui.towerButtons[0]->isEnabled())return false;
+    if(!waitFor([&]{return !ui.scene->frame.enemies.isEmpty();},periodMs))return false;
+    if(!ui.scene->frame.bullets.isEmpty())return false;
+    if(!waitForCubeStep(ui,2,periodMs+1000))return false;
+    ui.demoWinButton->click();
+    ui.restartButton->click();ui.presentLatest();
+    if(demo.commands.last().level!=3 || ui.pages->currentIndex()!=1
+       || ui.scene->frame.cubeStep!=0 || !ui.scene->frame.towers.isEmpty())return false;
+    // Pair towers at the current entrance and spread coverage to the other three sides.
+    for(const QPoint cell:{QPoint(5,4),QPoint(9,4),QPoint(10,5),QPoint(9,10),QPoint(4,9)}) {
+        clickMap(ui.scene,cell);
+        ui.towerButtons[0]->click();ui.presentLatest();
+    }
+    if(ui.scene->frame.towers.size()!=5)return false;
+    const std::array<QPoint,7> reinforcements{{{10,9},{5,10},{4,5},{5,0},{14,5},{9,14},{0,9}}};
+    for(int step=1;step<=int(reinforcements.size());++step) {
+        if(!waitForCubeStep(ui,step,periodMs+1000))return false;
+        if(!waitFor([&]{return !ui.scene->rotating();},1500))return false;
+        clickMap(ui.scene,reinforcements[step-1]);
+        ui.towerButtons[0]->click();ui.presentLatest();
+    }
+    return waitFor([&]{return ui.pages->currentIndex()==2;},periodMs+1000)
+        && ui.resultTitle->text()==QStringLiteral("守护成功") && ui.scene->frame.cubeStep==7;
+}
+
+static bool verifyInterface(InterfaceWindow& ui,DemoData& demo,int periodMs) {
+    ui.playButton->click();
+    if(ui.pages->currentIndex()!=3)return false;
+    ui.startButton->click();ui.presentLatest();
+    if(ui.pages->currentIndex()!=1 || ui.towerButtons.size()!=2)return false;
+    if(ui.scene->map.spawns.size()!=2 || ui.scene->map.portals.size()!=4 ||
+       ui.scene->map.barriers.size()!=3 || !ui.scene->map.buildable.contains({7,7}))return false;
+    ui.scene->cellClicked({7,7});
+    if(!ui.towerButtons[0]->isEnabled())return false;
+    ui.towerButtons[1]->click();ui.presentLatest();
+    if(demo.commands.last().action!=Action::Build || demo.commands.last().cell!=QPoint(7,7) ||
+       demo.commands.last().towerType!="fan" || ui.scene->frame.towers.size()!=1)return false;
+    if(ui.upgradeButton->isEnabled())return false;
+    const auto count=demo.commands.size();ui.upgradeButton->click();
+    if(demo.commands.size()!=count)return false;
+    auto state=ui.scene->frame;state.gold=300;ui.receiveFrame(state);ui.presentLatest();
+    ui.upgradeButton->click();ui.presentLatest();
+    if(demo.commands.last().towerId.isEmpty() || ui.scene->frame.towers.first().level!=2)return false;
+    ui.sellButton->click();ui.presentLatest();
+    if(!ui.scene->frame.towers.isEmpty())return false;
+    ui.pauseButton->click();ui.presentLatest();
+    if(!ui.scene->frame.paused || ui.nextButton->isEnabled())return false;
+    ui.pauseButton->click();ui.presentLatest();
+    ui.speedButton->click();ui.presentLatest();
+    if(ui.scene->frame.speed!=2)return false;
+    for(int i=0;i<3;++i) {ui.nextButton->click();ui.presentLatest();}
+    if(ui.pages->currentIndex()!=2)return false;
+    ui.restartButton->click();ui.presentLatest();ui.demoLoseButton->click();
+    if(ui.resultTitle->text()!=QStringLiteral("守护失败"))return false;
+    ui.restartButton->click();ui.presentLatest();ui.demoExitButton->click();
+    if(ui.pauseButton->isEnabled() || !ui.notice->text().contains(QStringLiteral("引擎已退出")))return false;
+    ui.nextButton->click();ui.presentLatest();
+    if(!ui.pauseButton->isEnabled() || ui.pages->currentIndex()!=1)return false;
+    ui.scene->cellClicked({2,3});
+    if(ui.towerButtons[0]->isEnabled())return false;
+    ui.platformMapButton->click();ui.presentLatest();
+    if(ui.scene->map.portals.size()!=4 || !ui.scene->map.platforms)return false;
+    clickMap(ui.scene,{4,3});ui.towerButtons[0]->click();ui.presentLatest();
+    clickMap(ui.scene,ui.scene->map.platforms->pivot);ui.presentLatest();
+    if(ui.scene->frame.towers.isEmpty() || ui.scene->frame.towers.first().cell!=QPoint(4,6))return false;
+    ui.cubeMapButton->click();ui.presentLatest();
+    return ui.scene->map.portals.size()==2 && ui.scene->map.spawns.size()==2 && ui.scene->map.goal==QPointF(2,6) && !ui.scene->frame.obstacles.isEmpty();
+}
+
+#include "contract_session.h"
+int main(int argc,char** argv) {
+    QApplication app(argc,argv);
+#ifdef Q_OS_WIN
+    const auto fonts=QDir(qEnvironmentVariable("WINDIR")).filePath("Fonts/");
+    QFontDatabase::addApplicationFont(fonts+"msyh.ttc");
+    QFontDatabase::addApplicationFont(fonts+"msyhbd.ttc");
+#endif
+    const bool contract = app.arguments().contains("--contract") || app.arguments().contains("--contract-smoke");
+    InterfaceWindow ui(contract);
+    if(contract){ContractSession session(ui,qEnvironmentVariable("CARROTTD_ENGINE_ROOT"));ui.show();
+        if(app.arguments().contains("--contract-smoke")){
+            ui.playButton->click();ui.startButton->click();
+            auto wait=[&](auto predicate){QElapsedTimer elapsed;elapsed.start();while(!predicate() && elapsed.elapsed()<6000)waitForEvents(15);return predicate();};
+            if(!wait([&]{return ui.gameActive() && ui.scene->frame.gold==150;}))return 11;
+            if(ui.scene->map.columns!=16 || ui.towerButtons.size()!=2)return 12;
+            ui.scene->cellClicked({3,3});ui.towerButtons.first()->click();
+            if(!wait([&]{return ui.scene->frame.gold==90;}))return 13;
+            if(!ui.towerButtons.first()->isEnabled())return 18;
+            ui.towerButtons.first()->click();
+            if(!wait([&]{return ui.notice->text().contains("occupied");}))return 16;
+            if(ui.scene->enemyTypes.value("runner").icon!="enemy_runner")return 17;
+            ui.speedButton->click();
+            if(!wait([&]{return ui.scene->frame.speed==2;}))return 14;
+            ui.nextButton->click();
+            QElapsedTimer battle;battle.start();
+            while(ui.pages->currentIndex()!=2 && battle.elapsed()<90000)waitForEvents(30);
+            if(ui.pages->currentIndex()!=2)return 19;
+            ui.restartButton->click();
+            if(ui.scene->selected || !ui.scene->frame.towers.isEmpty() || !ui.hud->text().isEmpty())return 20;
+            if(!wait([&]{return ui.gameActive() && ui.scene->frame.gold==150 && ui.scene->frame.wave==0;}))return 21;
+            ui.close();
+            return wait([&]{return !ui.isVisible();})?0:15;
+        }
+        return app.exec();}
+    if(app.arguments().contains("--smoke")) {
+        constexpr int testPeriodMs=1500;
+        DemoData demo(ui,testPeriodMs);
+        return verifyInterface(ui,demo,testPeriodMs)?0:1;
+    }
+    DemoData demo(ui);
+    ui.show();
+    const int index=app.arguments().indexOf("--snapshots");
+    if(index>=0 && index+1<app.arguments().size()) {
+        const QString folder=app.arguments()[index+1];
+        QDir().mkpath(folder);app.processEvents();
+        bool ok=ui.grab().save(folder+"/ui-menu.png");
+        ui.playButton->click();app.processEvents();
+        ok=ui.grab().save(folder+"/ui-levels.png") && ok;
+    if(ui.pages->currentIndex()!=3)return false;
+    ui.startButton->click();ui.presentLatest();app.processEvents();
+        ui.scene->cellClicked({7,7});
+        ok=ui.grab().save(folder+"/ui-game.png") && ok;
+        ui.demoWinButton->click();app.processEvents();
+        ok=ui.grab().save(folder+"/ui-result.png") && ok;
+        ui.platformMapButton->click();ui.presentLatest();app.processEvents();
+        clickMap(ui.scene,{4,6});
+        ui.towerButtons[0]->click();ui.presentLatest();
+        ok=ui.grab().save(folder+"/ui-platform-map.png") && ok;
+        clickMap(ui.scene,ui.scene->map.platforms->pivot);ui.presentLatest();
+        waitForEvents(500);
+        ok=ui.grab().save(folder+"/ui-platform-rotated.png") && ok;
+        ui.cubeMapButton->click();ui.presentLatest();app.processEvents();
+        clickMap(ui.scene,{5,4});
+        ui.towerButtons[0]->click();ui.presentLatest();
+        waitForEvents(2600);
+        ok=ui.grab().save(folder+"/ui-cube-map.png") && ok;
+        return ok?0:1;
+    }
+    return app.exec();
+}
+
+
+
