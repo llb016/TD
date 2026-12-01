@@ -69,10 +69,10 @@ class TestSignatures(unittest.TestCase):
         self.assertEqual(list(inspect.signature(events.event_to_msg).parameters), ["event"])
         self.assertEqual(list(inspect.signature(waves.advance).parameters), ["world", "dt"])
 
-    def test_l1_stubs_declare_their_owner(self) -> None:
-        with self.assertRaises(NotImplementedError) as ctx:
-            combat.resolve(object(), 1 / 30)
-        self.assertIn("L1", str(ctx.exception))
+    def test_l1_resolve_is_implemented(self) -> None:
+        """L1 已实现（不再是桩）：空世界下 resolve 不产生任何额外事件。"""
+        world = SimpleNamespace(towers={}, enemies=[], bullets=[], path=None, tick=1)
+        self.assertEqual(combat.resolve(world, 1 / 30), [])
 
 
 class TestConfigValidation(ConfigFixture):

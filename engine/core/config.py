@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 CONFIG_FILES = ("map", "tower", "enemy", "wave")
@@ -57,7 +58,12 @@ def _num(
 ) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ConfigError(file, path, f"必须是数字（当前 {type(value).__name__}: {value!r}）")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ConfigError(file, path, "expected a finite number") from exc
+    if not math.isfinite(number):
+        raise ConfigError(file, path, "expected a finite number")
     if minimum is not None:
         if exclusive and number <= minimum:
             raise ConfigError(file, path, f"必须 > {minimum}（当前 {number}）")
