@@ -13,6 +13,7 @@ D4 的顺序是契约的一部分，实现时不要调换：
 
 from __future__ import annotations
 
+from ..protocol import events
 from . import waves
 from .combat import resolve
 from .world import Phase
@@ -21,43 +22,54 @@ DT = 1.0 / 30.0
 
 
 def tick(world) -> None:
-    if world.paused:
+    if world.paused or world.phase is not Phase.RUNNING:
         return
 
     world.tick += 1
-    world.events.clear()
+    leaked = _move_enemies(world)
+    if world.hp > 0:
+        world.events.extend(resolve(world, DT))
+    _cleanup(world, leaked)
+    if world.hp > 0:
+        waves.advance(world, DT)
+    over, result = is_over(world)
+    if over:
+        world.phase = Phase.OVER
+        world.result = result
 
-    _move_enemies(world)                          # ②
-    world.events.extend(resolve(world, DT))       # ③④
-    _cleanup(world)                               # ⑤
-    waves.advance(world, DT)                      # ⑥
 
-
-def _move_enemies(world) -> None:
-    from ..protocol import events as event_mod
-
-    for enemy in list(world.enemies):
+def _move_enemies(world) -> set[int]:
+    leaked = set()
+    for enemy in world.enemies:
+        if not enemy.alive:
+            continue
         if enemy.step(DT, world.path):
             continue
         world.leaks += 1
-        world.hp -= enemy.leak_damage
+        leaked.add(enemy.id)
+        enemy.alive = False
+        world.hp = max(0, world.hp - enemy.leak_damage)
         world.emit(
-            event_mod.leak(world.tick, enemy.id, enemy.type, enemy.leak_damage, world.hp)
+            events.leak(world.tick, enemy.id, enemy.type, enemy.leak_damage, world.hp)
         )
+        if world.hp == 0:
+            break
+    return leaked
 
 
-def _cleanup(world) -> None:
-    from ..protocol import events as event_mod
-
+def _cleanup(world, leaked) -> None:
     survivors = []
     for enemy in world.enemies:
+        if enemy.id in leaked:
+            continue
         if enemy.alive:
             survivors.append(enemy)
             continue
         world.kills += 1
         world.gold += enemy.gold_reward
         x, y = world.path.pos_at(enemy.s)
-        world.emit(event_mod.kill(world.tick, enemy.id, enemy.type, enemy.gold_reward, x, y))
+        world.emit(events.kill(world.tick, enemy.id, enemy.type, enemy.gold_reward, x, y))
+        world.emit(events.gold(world.tick, enemy.gold_reward, world.gold))
     world.enemies = survivors
 
     world.bullets = [bullet for bullet in world.bullets if bullet.alive]
@@ -66,10 +78,10 @@ def _cleanup(world) -> None:
 def is_over(world) -> tuple[bool, str]:
     """(结束?, "WIN" | "LOSE" | "")。D8：血量为 0 立即判负；全部波次清空判胜。"""
     if world.phase is Phase.OVER:
-        return True, getattr(world, "result", "") or ""
+        return True, world.result
     if world.hp <= 0:
         return True, "LOSE"
     total_waves = len(world.cfg["waves"]["waves"])
-    if world.wave_index >= total_waves and not world.enemies and not world.bullets:
+    if world.wave_index >= total_waves and not getattr(world, "wave_active", False) and not world.enemies:
         return True, "WIN"
     return False, ""

@@ -1,7 +1,7 @@
 {
   "level_id": 1,
   "start_gold": 150,
-  "start_hp": 20,
+  "start_hp": 18,
   "waves": [
     {
       "groups": [
