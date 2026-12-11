@@ -1,13 +1,20 @@
 #include "ui_contract.h"
 #include "art.h"
+#include "menu_controls.h"
 #include <QApplication>
+#include <QCheckBox>
+#include <QDialog>
 #include <QFontDatabase>
 #include <QCloseEvent>
 #include <QGraphicsView>
 #include <QGraphicsSceneMouseEvent>
 #include <QHBoxLayout>
+#include <QImage>
 #include <QLabel>
 #include <QPushButton>
+#include <QShortcut>
+#include <QShortcutEvent>
+#include <QSlider>
 #include <QStackedWidget>
 #include <QTimer>
 #include <QVariantAnimation>
@@ -18,7 +25,9 @@
 #include <QEventLoop>
 #include <QPainter>
 #include <algorithm>
+#include <cmath>
 #include <optional>
+#include <tuple>
 
 using namespace UiData;
 
@@ -54,6 +63,7 @@ public:
     Frame frame;
     std::optional<QPoint> selected;
     std::function<void(QPoint)> cellClicked;
+    std::function<void()> cancelClicked;
     std::function<void()> pivotClicked;
     std::function<void()> rotationFinished;
 
@@ -106,6 +116,11 @@ public:
     }
 protected:
     void mousePressEvent(QGraphicsSceneMouseEvent* event) override {
+        if(event->button()==Qt::RightButton) {
+            if(cancelClicked)cancelClicked();
+            event->accept();
+            return;
+        }
         if(event->button()!=Qt::LeftButton)return;
         if(rotating())return;
         if(map.platforms && QLineF(event->scenePos(),screenPosition(map.platforms->pivot)).length()<=30) {
@@ -419,9 +434,131 @@ public:
 };
 
 static QString stageName(int level){
+    if(level==1)return QStringLiteral("春芽秘径");
     return level==2?QStringLiteral("双翼回廊"):QStringLiteral("溪谷折径");
-}class GardenMenu : public QWidget {
+}
+
+class ArtworkButton final : public QPushButton {
+public:
+    using QPushButton::QPushButton;
+protected:
+    void paintEvent(QPaintEvent*) override {
+        if(!underMouse() && !hasFocus() && !isDown())return;
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(isDown()?QColor(120,65,0,28):QColor(255,255,255,16));
+        painter.drawRoundedRect(rect(),height()/2.,height()/2.);
+    }
+};
+
+class LevelCard final : public QPushButton {
+public:
+    LevelCard(int level, const QString& name, bool contract, QWidget* parent)
+        : QPushButton(name,parent), level(level), contract(contract) {
+        setAccessibleName(name);
+        setCursor(Qt::PointingHandCursor);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.scale(width()/330.,height()/290.);
+        if(isDown())painter.translate(0,3);
+
+        const QRectF card(6,4,318,270);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(51,59,23,110));
+        painter.drawRoundedRect(card.translated(0,8),28,28);
+        QLinearGradient cream(0,4,0,274);
+        cream.setColorAt(0,underMouse()?QColor("#fffef4"):QColor("#fff6d6"));
+        cream.setColorAt(1,QColor("#f3cb83"));
+        painter.setPen(QPen(QColor("#d49544"),3));
+        painter.setBrush(cream);
+        painter.drawRoundedRect(card,28,28);
+
+        const QRectF meadow(23,21,284,172);
+        QLinearGradient grass(meadow.topLeft(),meadow.bottomRight());
+        grass.setColorAt(0,level==2&&!contract?QColor("#acdcb1"):QColor("#c7e68b"));
+        grass.setColorAt(1,level==3&&!contract?QColor("#78ce9c"):QColor("#98cd6e"));
+        painter.setPen(QPen(QColor("#fcebc2"),2));
+        painter.setBrush(grass);
+        painter.drawRoundedRect(meadow,18,18);
+        painter.save();
+        painter.translate(meadow.topLeft()+QPointF(16,15));
+        painter.scale(14.,15.);
+        drawRoutePreview(painter);
+        painter.restore();
+
+        QFont font("Microsoft YaHei UI");
+        font.setPixelSize(32);
+        font.setWeight(QFont::Bold);
+        painter.setFont(font);
+        painter.setPen(QColor("#683c20"));
+        painter.drawText(QRectF(14,201,302,61),Qt::AlignCenter,text());
+        if(hasFocus()){
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(QColor("#75432a"),3));
+            painter.drawRoundedRect(card.adjusted(5,5,-5,-5),24,24);
+        }
+    }
+
+private:
+    int level;
+    bool contract;
+
+    void drawRoutePreview(QPainter& painter) const {
+        const auto road=[&painter](std::initializer_list<QPointF> points){
+            QPolygonF path;
+            for(const auto& point:points)path.append(point);
+            painter.setPen(QPen(QColor("#b47f46"),1.05,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+            painter.drawPolyline(path);
+            painter.setPen(QPen(QColor("#fae4ab"),.77,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+            painter.drawPolyline(path);
+        };
+        const auto portal=[&painter](QPointF point,const QColor& color){
+            painter.setPen(QPen(color.darker(150),.13));
+            painter.setBrush(color);
+            painter.drawEllipse(point,.48,.48);
+            painter.setBrush(QColor("#f7ffdf"));
+            painter.drawEllipse(point,.20,.20);
+        };
+        QPointF goal;
+        if(contract) {
+            road({{0,4},{6,4},{6,8},{12,8},{12,2},{15,2}});
+            goal={15,2};
+        } else if(level==1) {
+            road({{0,1},{9,1}});
+            road({{0,8},{8,8}});
+            road({{11,8},{17,8},{17,4},{9,4}});
+            road({{12,1},{17,1},{17,4}});
+            portal({9,1},QColor("#36c7ba")); portal({11,8},QColor("#36c7ba"));
+            portal({8,8},QColor("#b481ee")); portal({12,1},QColor("#b481ee"));
+            goal={9,4};
+        } else if(level==2) {
+            road({{0,1},{7,1},{7,2.5},{9,2.5},{9,6.5},{11,6.5},{11,8},{18,8}});
+            road({{18,1},{11,1},{11,2.5},{9,2.5}});
+            road({{0,8},{7,8},{7,6.5},{9,6.5}});
+            painter.setPen(QPen(QColor("#317eae"),.16));
+            painter.setBrush(QColor("#75c9ee"));
+            painter.drawRoundedRect(QRectF(0,5.5,6.1,.9),.26,.26);
+            painter.drawRoundedRect(QRectF(12,2.5,6.1,.9),.26,.26);
+            goal={9,4.5};
+        } else {
+            road({{4,2},{17,2}});
+            road({{16,8},{10,8},{10,6},{2,6}});
+            road({{1,4},{16,4},{16,6},{2,6}});
+            portal({17,2},QColor("#ba87ee")); portal({16,8},QColor("#ba87ee"));
+            goal={2,6};
+        }
+        Art::star(painter,goal,.73,QColor("#ffc852"));
+    }
+};
+
+class GardenMenu : public QWidget {
     QPixmap cover;
+    QString heading;
     QVector<QPair<QPushButton*,QRectF>> hotspots;
     QRectF artworkRect() const {
         QSizeF scaled=cover.size();
@@ -435,31 +572,83 @@ static QString stageName(int level){
                                        r.width()*area.width(),r.height()*area.height()).toAlignedRect());
     }
 public:
-    explicit GardenMenu(const QString& resource):cover(resource){
-        if(resource!=":/menu/levels.png" || cover.isNull())return;
-        // Reuse the card background immediately above the baked-in lettering.
-        const QPixmap original=cover;
-        QPainter painter(&cover);
-        painter.scale(cover.width()/1670.,cover.height()/942.);
-        QFont font("Microsoft YaHei UI");
-        font.setPixelSize(70);font.setWeight(QFont::Bold);
-        painter.setFont(font);painter.setPen(QColor("#99521a"));
-        for(int level:{2,3}){
-            const int x=level==2?681:1106;
-            QRectF textArea(x,452,321,91);
-            painter.drawPixmap(textArea,original,QRectF(x*original.width()/1670.,442*original.height()/942.,
-                               321*original.width()/1670.,7*original.height()/942.));
-            painter.drawText(textArea,Qt::AlignCenter,stageName(level));
+    explicit GardenMenu(const QString& resource,const QString& title={},
+                        const QString& cornerBackground={})
+        :cover(resource),heading(title){
+        if(cover.isNull()||cornerBackground.isEmpty())return;
+        const QPixmap background(cornerBackground);
+        if(background.isNull())return;
+
+        // The supplied cover has a white matte around its rounded corners.
+        // Use the matching garden scene underneath the original artwork.
+        QImage mask(cover.size(),QImage::Format_ARGB32_Premultiplied);
+        mask.fill(Qt::white);
+        const int radius=qRound(cover.width()*.030);
+        const int feather=qMax(1,qRound(cover.width()*.008));
+        const int extent=radius+feather;
+        const auto smooth=[](qreal value){
+            const auto t=qBound(0.,value,1.);
+            return t*t*(3.-2.*t);
+        };
+        for(int y=0;y<extent;++y){
+            for(int x=0;x<extent;++x){
+                const auto distance=std::hypot(qMax(0,radius-x),qMax(0,radius-y));
+                const auto outside=smooth((distance-radius+feather)/feather);
+                const auto falloff=smooth(qreal(extent-qMax(x,y))/feather);
+                const auto alpha=qRound(255*(1.-outside*falloff));
+                const auto pixel=qRgba(alpha,alpha,alpha,alpha);
+                mask.setPixel(x,y,pixel);
+                mask.setPixel(mask.width()-1-x,y,pixel);
+                mask.setPixel(x,mask.height()-1-y,pixel);
+                mask.setPixel(mask.width()-1-x,mask.height()-1-y,pixel);
+            }
         }
+        QPixmap foreground(cover.size());
+        foreground.fill(Qt::transparent);
+        {
+            QPainter painter(&foreground);
+            painter.drawPixmap(0,0,cover);
+            painter.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+            painter.drawImage(0,0,mask);
+        }
+        QPainter painter(&cover);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.drawPixmap(cover.rect(),background,background.rect());
+        painter.drawPixmap(0,0,foreground);
     }
-    void bind(QPushButton* button,QRectF area){hotspots.append({button,area});positionButtons();}protected:
+    void bind(QPushButton* button,QRectF area){hotspots.append({button,area});positionButtons();}
+protected:
     void resizeEvent(QResizeEvent* e) override {QWidget::resizeEvent(e);positionButtons();}
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         if(!cover.isNull()){
             p.fillRect(rect(),QColor("#233b38"));
             p.setRenderHint(QPainter::SmoothPixmapTransform);
-            p.drawPixmap(artworkRect(),cover,cover.rect());
+            const auto artwork=artworkRect();
+            p.drawPixmap(artwork,cover,cover.rect());
+            if(!heading.isEmpty()){
+                p.setRenderHint(QPainter::Antialiasing);
+                p.translate(artwork.topLeft());
+                p.scale(artwork.width()/1280.,artwork.height()/720.);
+                const QRectF board(450,101,380,78);
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(71,42,16,85));
+                p.drawRoundedRect(board.translated(0,6),25,25);
+                QLinearGradient wood(board.topLeft(),board.bottomLeft());
+                wood.setColorAt(0,QColor("#f7b657"));
+                wood.setColorAt(1,QColor("#ba6f35"));
+                p.setPen(QPen(QColor("#8d4d2d"),3));
+                p.setBrush(wood);
+                p.drawRoundedRect(board,25,25);
+                QFont title("Microsoft YaHei UI");
+                title.setPixelSize(43);
+                title.setWeight(QFont::Bold);
+                p.setFont(title);
+                p.setPen(QColor("#7e492b"));
+                p.drawText(board.translated(0,2),Qt::AlignCenter,heading);
+                p.setPen(QColor("#fff4be"));
+                p.drawText(board,Qt::AlignCenter,heading);
+            }
             return;
         }
         p.setRenderHint(QPainter::Antialiasing);
@@ -481,7 +670,10 @@ public:
     QLabel *hud,*selection,*notice,*resultTitle,*resultSummary;
 
     bool contract=false; std::function<bool()> closePending;
-    InterfaceWindow(bool useContract=false) : contract(useContract) {
+    InterfaceWindow(bool useContract, bool usePreferences)
+        : contract(useContract), persistPreferences(usePreferences),
+          preferences(usePreferences ? loadGamePreferences() : GamePreferences{}),
+          audio(usePreferences) {
         scene->setParent(this);
         setWindowTitle(QStringLiteral("春芽秘径 · 界面组演示"));
         resize(1260,710);setMinimumSize(970,650);
@@ -500,42 +692,64 @@ public:
             "QPushButton{background:#ffcf64;color:#593815;border:3px solid #925524;"
             "border-bottom:6px solid #925524;border-radius:24px;padding:10px 36px;font:bold 22px 'Microsoft YaHei UI';}"
             "QPushButton:hover{background:#ffe398;} QPushButton:pressed{background:#ffb643;}";
-        auto menu=new GardenMenu(":/menu/cover.png");
+        auto menu=new GardenMenu(":/menu/cover.png",{},":/menu/levels.png");
         menu->setStyleSheet(gardenStyle);
-        auto choose=new GardenMenu(contract?QString():QString(":/menu/levels.png"));
+        auto choose=new GardenMenu(":/menu/levels.png",QStringLiteral("选择关卡"));
         choose->setStyleSheet(gardenStyle);
-        playButton=new QPushButton(menu);
+        playButton=new ArtworkButton(menu);
         playButton->setAccessibleName("开始游戏");
         playButton->setCursor(Qt::PointingHandCursor);
-        playButton->setStyleSheet("QPushButton{background:transparent;border:none;}"
-                                  "QPushButton:hover{background:rgba(255,255,255,16);border-radius:40px;}"
-                                  "QPushButton:pressed{background:rgba(120,65,0,28);}"
-                                  "QPushButton:focus{border:2px dashed #fff6cd;border-radius:40px;}");
-        connect(playButton,&QPushButton::clicked,this,[this,choose]{pages->setCurrentWidget(choose);});
-        menu->bind(playButton,{0.3465,0.622,0.3124,0.172});
-        pages->addWidget(menu);        auto choices=new QVBoxLayout(choose);
-        choices->setAlignment(contract?Qt::AlignCenter:(Qt::AlignTop|Qt::AlignLeft));
-        choices->setContentsMargins(16,16,16,16);
-        const auto levelButton=[&](int level,const QString& name,int x,int width){
-            auto button=new QPushButton(choose);
-            button->setAccessibleName(name);
-            button->setCursor(Qt::PointingHandCursor);
-            if(contract){
-                button->setText(name);
-                choices->addWidget(button);
-                button->setVisible(level==1);
-            } else {
-                button->setStyleSheet(playButton->styleSheet());
-                choose->bind(button,{x/1670.,337/942.,width/1670.,365/942.});
-            }
+        connect(playButton,&QPushButton::clicked,this,[this,choose]{
+            audio.play(GameSound::Select);
+            pages->setCurrentWidget(choose);
+        });
+        menu->bind(playButton,{.342,.597,.315,.171});
+        const auto addMenuIcon = [this, menu](MenuIcon icon, const char* name, const QString& label,
+                                              qreal x, auto action) {
+            auto button = new MenuIconButton(icon, label, menu);
+            button->setObjectName(name);
+            menu->bind(button, {x, .043, .045, .080});
+            connect(button, &QPushButton::clicked, this, [this, action] {
+                audio.play(GameSound::Select);
+                action();
+            });
+        };
+        addMenuIcon(MenuIcon::Guide, "guideButton", QStringLiteral("玩法说明"), .817,
+                    [this]{createGuideDialog(this)->open();});
+        addMenuIcon(MenuIcon::Settings, "settingsButton", QStringLiteral("设置"), .872, [this]{
+            createSettingsDialog(this, preferences,
+                [this](GamePreferences updated){applyPreferences(updated);})->open();
+        });
+        addMenuIcon(MenuIcon::Exit, "exitButton", QStringLiteral("退出游戏"), .927, [this]{
+            auto dialog = createExitDialog(this);
+            connect(dialog, &QDialog::accepted, this, [this]{close();});
+            dialog->open();
+        });
+        auto fullScreenShortcut = new QShortcut(QKeySequence(Qt::Key_F11), this);
+        fullScreenShortcut->setAutoRepeat(false);
+        connect(fullScreenShortcut, &QShortcut::activated, this, [this]{
+            auto updated = preferences;
+            updated.fullScreen = !isFullScreen();
+            applyPreferences(updated);
+        });
+        pages->addWidget(menu);
+        const auto levelButton=[&](int level,qreal x){
+            const auto name=contract&&level==1?QStringLiteral("林间小道"):stageName(level);
+            auto button=new LevelCard(level,name,contract,choose);
+            choose->bind(button,{contract?.385:x,.345,.230,.413});
+            if(contract&&level!=1)button->hide();
             connect(button,&QPushButton::clicked,this,[this,level]{currentLevel=level;setWindowTitle(level==1?QStringLiteral("保卫萝卜"):QStringLiteral("保卫萝卜 · ")+stageName(level));request(Action::Start);});
             return button;
         };
-        startButton=levelButton(1,contract?"林间小道":"春芽秘径",214,400);
-        platformMapButton=levelButton(2,stageName(2),639,403);
-        cubeMapButton=levelButton(3,stageName(3),1067,404);
-        auto back=addButton(choices,"返回首页",[this,menu]{pages->setCurrentWidget(menu);});
-        back->setStyleSheet("QPushButton{background:#fff1cd;color:#754023;border:1px solid #cd934c;border-radius:14px;padding:5px 13px;}");        auto game=new QWidget;
+        startButton=levelButton(1,.126);
+        platformMapButton=levelButton(2,.385);
+        cubeMapButton=levelButton(3,.644);
+        auto back=new QPushButton(QStringLiteral("返回首页"),choose);
+        back->setCursor(Qt::PointingHandCursor);
+        choose->bind(back,{.045,.067,.106,.065});
+        connect(back,&QPushButton::clicked,this,[this,menu]{pages->setCurrentWidget(menu);});
+        back->setStyleSheet("QPushButton{background:#fff1cd;color:#754023;border:1px solid #cd934c;border-radius:14px;padding:5px 13px;}");
+        auto game=new QWidget;
         auto gameLayout=new QVBoxLayout(game);
         auto toolbar=new QHBoxLayout;
         hud=new QLabel;toolbar->addWidget(hud,1);
@@ -544,30 +758,35 @@ public:
         nextButton=addButton(toolbar,QStringLiteral("开始下一波"),[this]{request(Action::NextWave);});
         addButton(toolbar,QStringLiteral("返回菜单"),[this]{request(Action::Quit);pages->setCurrentIndex(0);});
         gameLayout->addLayout(toolbar);
-        auto body=new QHBoxLayout;
-        body->addWidget(new MapView(scene),1);
-        auto panel=new QWidget;panel->setFixedWidth(238);
-        sidebar=new QVBoxLayout(panel);
-        auto towerTitle=new QLabel(QStringLiteral("炮台选择"));towerTitle->setStyleSheet("font-size:23px;font-weight:700;");
-        sidebar->addWidget(towerTitle);
-        selection=new QLabel(QStringLiteral("点击地图上的空地或炮台"));
+        gameLayout->setContentsMargins(0,0,0,0);
+        gameLayout->setSpacing(0);
+        toolbar->setContentsMargins(10,4,10,4);
+        mapView=new MapView(scene);
+        gameLayout->addWidget(mapView,1);
+        actionPanel=new QWidget(mapView->viewport());
+        actionPanel->setObjectName("actionPanel");
+        actionPanel->setStyleSheet("QWidget#actionPanel{background:#fff2ce;border:2px solid #bc924d;border-radius:12px;}");
+        actionPanel->setFixedWidth(194);
+        sidebar=new QVBoxLayout(actionPanel);        selection=new QLabel(QStringLiteral("点击地图上的空地或炮台"));
         selection->setWordWrap(true);sidebar->addWidget(selection);
         towerList=new QVBoxLayout;sidebar->addLayout(towerList);
         upgradeButton=addButton(sidebar,QStringLiteral("升级"),[this]{request(Action::Upgrade);});
         sellButton=addButton(sidebar,QStringLiteral("铲除 / 出售"),[this]{request(Action::Sell);});
-        addButton(sidebar,QStringLiteral("退出当前选择"),[this]{scene->selected.reset();refreshSelection();scene->update();});
+        dismissButton=addButton(sidebar,QStringLiteral("返回"),[this]{clearSelection();});
         cubeStatus=new QLabel;
         cubeStatus->setWordWrap(true);
         sidebar->addWidget(cubeStatus);
         cubeStatus->hide();
         sidebar->addStretch();
-        if(!contract)sidebar->addWidget(new QLabel(QStringLiteral("假数据流程演示")));
+
         demoWinButton=addButton(sidebar,QStringLiteral("预览通关结算"),[this]{receiveEvent({EventKind::Result,QStringLiteral("假数据通关演示"),true});});
         demoLoseButton=addButton(sidebar,QStringLiteral("预览失败结算"),[this]{receiveEvent({EventKind::Result,QStringLiteral("假数据失败演示"),false});});
         demoExitButton=addButton(sidebar,QStringLiteral("模拟引擎退出"),[this]{engineExited();});
-        if(contract){demoWinButton->hide();demoLoseButton->hide();demoExitButton->hide();} body->addWidget(panel);gameLayout->addLayout(body,1);
-        notice=new QLabel;notice->setWordWrap(true);gameLayout->addWidget(notice);
-        pages->addWidget(game);
+        demoWinButton->hide();demoLoseButton->hide();demoExitButton->hide();
+        notice=new QLabel(mapView->viewport());
+        notice->setAttribute(Qt::WA_TransparentForMouseEvents);
+        notice->setStyleSheet("background:rgba(255,249,224,205);padding:2px 8px;border-radius:6px;");
+        notice->move(6,6);        pages->addWidget(game);
 
         auto result=new QWidget;auto resultLayout=new QVBoxLayout(result);
         resultLayout->setContentsMargins(250,90,250,90);resultLayout->addStretch();
@@ -579,7 +798,25 @@ public:
         addButton(resultLayout,QStringLiteral("返回主菜单"),[this]{pages->setCurrentIndex(0);});
         resultLayout->addStretch();pages->addWidget(result);pages->addWidget(choose);
 
+        auto pauseShortcut = new QShortcut(QKeySequence(Qt::Key_Space), game);
+        pauseShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+        pauseShortcut->setAutoRepeat(false);
+        connect(pauseShortcut, &QShortcut::activated, this, [this]{
+            if(gameActive()) pauseButton->click();
+        });
+        for (int speed = 1; speed <= 3; ++speed) {
+            auto shortcut = new QShortcut(QKeySequence(Qt::Key_0 + speed), game);
+            shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+            shortcut->setAutoRepeat(false);
+            connect(shortcut, &QShortcut::activated, this, [this, speed]{
+                if(!gameActive() || latest.speed == speed) return;
+                Command command{Action::Speed};
+                command.speed = speed;
+                send(command);
+            });
+        }
         scene->cellClicked=[this](QPoint cell){scene->selected=cell;refreshSelection();scene->update();};
+        scene->cancelClicked=[this]{clearSelection();};
         scene->pivotClicked=[this]{
             if(canEdit() && scene->map.platforms
                && latest.platformsFlipped==scene->frame.platformsFlipped)
@@ -589,6 +826,8 @@ public:
         connect(&paintTimer,&QTimer::timeout,this,[this]{presentLatest();});
         paintTimer.start(30);
         refreshSelection();
+        audio.setVolumes(preferences.music, preferences.effects);
+        if(preferences.fullScreen) setWindowState(windowState() | Qt::WindowFullScreen);
     }
     void resetContractGame(){
         available=false;dirty=false;latest=Frame{};
@@ -621,7 +860,7 @@ public:
     // Bridge callbacks replace this value. Rendering happens on the 30 ms UI timer.
     void receiveFrame(const Frame& frame) {latest=frame;dirty=true;}
     void receiveEvent(const Event& event) {
-        notice->setText(event.message);
+        notice->setText(event.message);notice->adjustSize();notice->setVisible(!event.message.isEmpty());
         if(event.kind==EventKind::Result) {
             presentLatest();
             resultTitle->setText(event.won?QStringLiteral("守护成功"):QStringLiteral("守护失败"));
@@ -639,6 +878,7 @@ public:
     bool gameActive() const {return available && pages->currentIndex()==1;}
     void gameStarted() {
         available=true;scene->selected.reset();pages->setCurrentIndex(1);
+        mapView->setFocus();
         if(scene->map.cube)
             notice->setText(QStringLiteral("怪物从两处入口分流，沿主路或外围支路进攻。"));
         else if(scene->map.platforms)
@@ -649,6 +889,10 @@ public:
     }
     void presentLatest() {
         if(!dirty)return;
+        if(gameActive()) {
+            if(latest.towers.size() > scene->frame.towers.size()) audio.play(GameSound::Build);
+            if(latest.wave > scene->frame.wave) audio.play(GameSound::Wave);
+        }
         dirty=false;scene->setFrame(latest);
         hud->setText(QStringLiteral("金币 %1    生命 %2 / %3    第 %4 / %5 波")
             .arg(latest.gold).arg(latest.health).arg(latest.maxHealth).arg(latest.wave).arg(latest.totalWaves));
@@ -664,10 +908,32 @@ private:
     Frame latest;
     QVector<TowerType> types;
     QVBoxLayout *sidebar,*towerList;
+    MapView* mapView;
+    QWidget* actionPanel;
+    QPushButton* dismissButton;
     QLabel* cubeStatus;
     QTimer paintTimer;
     int currentLevel=1;
     bool available=true,dirty=false;
+    bool persistPreferences;
+    GamePreferences preferences;
+    GameAudio audio;
+    void applyPreferences(const GamePreferences& updated) {
+        preferences = updated;
+        audio.setVolumes(preferences.music, preferences.effects);
+        if(preferences.fullScreen != isFullScreen()) {
+            const auto state = preferences.fullScreen ? windowState() | Qt::WindowFullScreen
+                                                      : windowState() & ~Qt::WindowFullScreen;
+            setWindowState(state);
+            show();
+        }
+        if(persistPreferences) saveGamePreferences(preferences);
+    }
+    void clearSelection() {
+        scene->selected.reset();
+        refreshSelection();
+        scene->update();
+    }
     template<class Layout,class Callback>
     QPushButton* addButton(Layout* layout,const QString& title,Callback callback) {
         auto button=new QPushButton(title);
@@ -709,14 +975,28 @@ private:
         }
         upgradeButton->setText(tower?QStringLiteral("升级 · %1 金币").arg(tower->upgradeCost):QStringLiteral("升级"));
         sellButton->setText(tower?QStringLiteral("铲除 · 返 %1 金币").arg(tower->refund):QStringLiteral("铲除 / 出售"));
-        if(contract){upgradeButton->setText("升级");sellButton->setText("出售");} if(tower)selection->setText(QStringLiteral("炮台 %1 · %2 级").arg(tower->id).arg(tower->level));
+        if(tower && tower->level>=3)upgradeButton->setText("已满级"); if(tower)selection->setText(QStringLiteral("炮台 %1 · %2 级").arg(tower->id).arg(tower->level));
         else if(contract && scene->selected)selection->setText(QString("已选格子 (%1, %2)").arg(scene->selected->x()).arg(scene->selected->y()));
         else if(scene->selected)selection->setText(buildableSelection()?QStringLiteral("当前地块可建造"):QStringLiteral("当前地块不可建造"));
         else if(scene->map.cube)selection->setText(QStringLiteral("点击地图上的圆点建塔"));
         else selection->setText(scene->map.platforms
             ?QStringLiteral("点击蓝框或地图最上、最下行建塔。点击中央圆环旋转。")
             :QStringLiteral("点击地图上的空地或炮台"));
-    }
+        notice->adjustSize();
+        notice->setVisible(!notice->text().isEmpty());
+        for(auto button:towerButtons)button->setVisible(!tower);
+        upgradeButton->setVisible(tower!=nullptr);
+        sellButton->setVisible(tower!=nullptr);
+        dismissButton->setText(tower?"退出":"返回");
+        if(!scene->selected || !gameActive()){actionPanel->hide();return;}
+        actionPanel->adjustSize();
+        auto anchor=mapView->mapFromScene(scene->screenPosition(*scene->selected));
+        auto viewport=mapView->viewport();
+        int x=anchor.x()+24;
+        if(x+actionPanel->width()>viewport->width())x=anchor.x()-24-actionPanel->width();
+        actionPanel->move(qBound(0,x,qMax(0,viewport->width()-actionPanel->width())),
+                          qBound(0,anchor.y()-actionPanel->height()/2,qMax(0,viewport->height()-actionPanel->height())));
+        actionPanel->show();actionPanel->raise();    }
     void request(Action action) {
         if(!available && action==Action::NextWave)action=Action::Start;
         Command c{action};c.wave=latest.wave+1;c.speed=int(latest.speed)%3+1;
@@ -1064,9 +1344,8 @@ private:
                 || std::any_of(frame.towers.begin(),frame.towers.end(),[&](const Tower& tower){return tower.cell==c.cell;})
                 || std::any_of(frame.obstacles.begin(),frame.obstacles.end(),[&](const Obstacle& obstacle){return obstacle.cell==c.cell;})))
                 break;
-            frame.towers.append({QString("demo-tower-%1").arg(nextTowerId++),c.towerType,c.cell,1,140,60});
-            if(!routes.isEmpty() || map.cube)frame.gold-=price;
-            else frame.gold=100;
+            frame.towers.append({QString("demo-tower-%1").arg(nextTowerId++),c.towerType,c.cell,1,140,price*3/5});
+            frame.gold-=price;
             if(map.platforms)previewShots();
             ui.receiveFrame(frame);
             ui.receiveEvent({EventKind::Notice,map.cube?QStringLiteral("已建塔。蓝色圆圈标出炮台射程。")
@@ -1075,24 +1354,19 @@ private:
         }
         case Action::Upgrade:
             for(auto& tower:frame.towers)if(tower.id==c.towerId) {
-                if(!routes.isEmpty() || map.cube) {
-                    frame.gold-=tower.upgradeCost;
-                    ++tower.level;
-                    tower.upgradeCost=tower.level<3?200:0;
-                } else {
-                    tower.level=2;
-                    tower.upgradeCost=200;
-                    frame.gold=0;
-                }
-            }
+                if(tower.upgradeCost<=0 || frame.gold<tower.upgradeCost)break;
+                frame.gold-=tower.upgradeCost;
+                tower.refund+=tower.upgradeCost*3/5;
+                ++tower.level;
+                tower.upgradeCost=tower.level<3?200:0;            }
             ui.receiveFrame(frame);break;
         case Action::Sell:
             for(int i=0;i<frame.towers.size();++i)if(frame.towers[i].id==c.towerId) {
-                if(!routes.isEmpty() || map.cube)frame.gold+=frame.towers[i].refund;
+                frame.gold+=frame.towers[i].refund;
                 frame.towers.removeAt(i);break;
             }
             if(map.platforms)previewShots();
-            else if(!map.cube)frame.gold=460;
+
             ui.receiveFrame(frame);
             ui.receiveEvent({EventKind::Notice,map.cube?QStringLiteral("炮台已出售，可以在另一处底座重新布防。")
                                                      :QStringLiteral("收到出售操作，已返回示例空地与退款状态")});
@@ -1144,10 +1418,10 @@ private:
     }
 };
 
-static void clickMap(MapScene* scene,QPointF cell) {
+static void clickMap(MapScene* scene,QPointF cell,Qt::MouseButton button=Qt::LeftButton) {
     QGraphicsSceneMouseEvent event(QEvent::GraphicsSceneMousePress);
-    event.setButton(Qt::LeftButton);
-    event.setButtons(Qt::LeftButton);
+    event.setButton(button);
+    event.setButtons(button);
     event.setScenePos(scene->screenPosition(cell));
     QApplication::sendEvent(scene,&event);
 }
@@ -1331,6 +1605,48 @@ static bool verifyCubeMap(InterfaceWindow& ui,DemoData& demo,int periodMs) {
         && ui.resultTitle->text()==QStringLiteral("守护成功") && ui.scene->frame.cubeStep==7;
 }
 
+static bool verifyMenuControls(InterfaceWindow& ui) {
+    ui.findChild<QPushButton*>("guideButton")->click();
+    auto guide = ui.findChild<QDialog*>("guideDialog");
+    if(!guide || !guide->isVisible()) return false;
+    guide->findChild<QPushButton*>("closeGuide")->click();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+    auto settingsButton = ui.findChild<QPushButton*>("settingsButton");
+    settingsButton->click();
+    auto settings = ui.findChild<QDialog*>("settingsDialog");
+    if(!settings || !settings->isVisible()) return false;
+    settings->findChild<QSlider*>("musicVolume")->setValue(30);
+    settings->findChild<QSlider*>("effectsVolume")->setValue(0);
+    settings->findChild<QCheckBox*>("fullScreen")->setChecked(true);
+    settings->findChild<QPushButton*>("applySettings")->click();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    if(!ui.isFullScreen()) return false;
+
+    settingsButton->click();
+    settings = ui.findChild<QDialog*>("settingsDialog");
+    if(!settings || settings->findChild<QSlider*>("musicVolume")->value()!=30
+       || settings->findChild<QSlider*>("effectsVolume")->value()!=0) return false;
+    settings->findChild<QCheckBox*>("fullScreen")->setChecked(false);
+    settings->findChild<QPushButton*>("applySettings")->click();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    if(ui.isFullScreen()) return false;
+
+    ui.findChild<QPushButton*>("exitButton")->click();
+    auto exit = ui.findChild<QDialog*>("exitDialog");
+    if(!exit || !exit->isVisible()) return false;
+    exit->findChild<QPushButton*>("cancelExit")->click();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    if(!ui.isVisible()) return false;
+
+    ui.findChild<QPushButton*>("exitButton")->click();
+    exit = ui.findChild<QDialog*>("exitDialog");
+    if(!exit || !exit->isVisible()) return false;
+    exit->findChild<QPushButton*>("dismissDialog")->click();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    return ui.isVisible() && !ui.findChild<QDialog*>("exitDialog");
+}
+
 static bool verifyInterface(InterfaceWindow& ui,DemoData& demo,int periodMs) {
     ui.playButton->click();
     if(ui.pages->currentIndex()!=3)return false;
@@ -1338,11 +1654,34 @@ static bool verifyInterface(InterfaceWindow& ui,DemoData& demo,int periodMs) {
     if(ui.pages->currentIndex()!=1 || ui.towerButtons.size()!=2)return false;
     if(ui.scene->map.spawns.size()!=2 || ui.scene->map.portals.size()!=4 ||
        ui.scene->map.barriers.size()!=3 || !ui.scene->map.buildable.contains({7,7}))return false;
+    const auto triggerShortcut = [&ui](Qt::Key key) {
+        const QKeySequence sequence(key);
+        for (auto shortcut : ui.pages->currentWidget()->findChildren<QShortcut*>()) {
+            if(shortcut->key()!=sequence) continue;
+            QShortcutEvent event(sequence, shortcut);
+            QApplication::sendEvent(shortcut, &event);
+            ui.presentLatest();
+            return;
+        }
+    };
+    triggerShortcut(Qt::Key_3);
+    if(ui.scene->frame.speed!=3) return false;
+    triggerShortcut(Qt::Key_1);
+    if(ui.scene->frame.speed!=1) return false;
+    triggerShortcut(Qt::Key_Space);
+    if(!ui.scene->frame.paused) return false;
+    triggerShortcut(Qt::Key_Space);
+    if(ui.scene->frame.paused) return false;
+    ui.scene->cellClicked({7,7});
+    clickMap(ui.scene,{7,7},Qt::RightButton);
+    if(ui.scene->selected) return false;
     ui.scene->cellClicked({7,7});
     if(!ui.towerButtons[0]->isEnabled())return false;
     ui.towerButtons[1]->click();ui.presentLatest();
     if(demo.commands.last().action!=Action::Build || demo.commands.last().cell!=QPoint(7,7) ||
        demo.commands.last().towerType!="fan" || ui.scene->frame.towers.size()!=1)return false;
+    auto savedFrame=ui.scene->frame;
+    auto poorFrame=savedFrame;poorFrame.gold=0;ui.receiveFrame(poorFrame);ui.presentLatest();
     if(ui.upgradeButton->isEnabled())return false;
     const auto count=demo.commands.size();ui.upgradeButton->click();
     if(demo.commands.size()!=count)return false;
@@ -1384,7 +1723,9 @@ int main(int argc,char** argv) {
     QFontDatabase::addApplicationFont(fonts+"msyhbd.ttc");
 #endif
     const bool contract = app.arguments().contains("--contract") || app.arguments().contains("--contract-smoke");
-    InterfaceWindow ui(contract);
+    const bool usePreferences = !app.arguments().contains("--smoke")
+        && !app.arguments().contains("--contract-smoke") && !app.arguments().contains("--snapshots");
+    InterfaceWindow ui(contract, usePreferences);
     if(contract){ContractSession session(ui,qEnvironmentVariable("CARROTTD_ENGINE_ROOT"));ui.show();
         if(app.arguments().contains("--contract-smoke")){
             ui.playButton->click();ui.startButton->click();
@@ -1393,8 +1734,8 @@ int main(int argc,char** argv) {
             if(ui.scene->map.columns!=16 || ui.towerButtons.size()!=2)return 12;
             ui.scene->cellClicked({3,3});ui.towerButtons.first()->click();
             if(!wait([&]{return ui.scene->frame.gold==90;}))return 13;
-            if(!ui.towerButtons.first()->isEnabled())return 18;
-            ui.towerButtons.first()->click();
+            if(!ui.towerButtons.first()->isHidden() || ui.upgradeButton->isHidden())return 18;
+            Command duplicate{Action::Build};duplicate.cell={3,3};duplicate.towerType="arrow";ui.onCommand(duplicate);
             if(!wait([&]{return ui.notice->text().contains("occupied");}))return 16;
             if(ui.scene->enemyTypes.value("runner").icon!="enemy_runner")return 17;
             ui.speedButton->click();
@@ -1413,7 +1754,14 @@ int main(int argc,char** argv) {
     if(app.arguments().contains("--smoke")) {
         constexpr int testPeriodMs=1500;
         DemoData demo(ui,testPeriodMs);
-        return verifyInterface(ui,demo,testPeriodMs)?0:1;
+        ui.show();
+        QApplication::processEvents();
+        if(!verifyMenuControls(ui)) return 2;
+        if(!verifyInterface(ui,demo,testPeriodMs)) return 1;
+        ui.pages->setCurrentIndex(0);
+        ui.findChild<QPushButton*>("exitButton")->click();
+        ui.findChild<QDialog*>("exitDialog")->findChild<QPushButton*>("confirmExit")->click();
+        return ui.isVisible() ? 3 : 0;
     }
     DemoData demo(ui);
     ui.show();
@@ -1422,6 +1770,17 @@ int main(int argc,char** argv) {
         const QString folder=app.arguments()[index+1];
         QDir().mkpath(folder);app.processEvents();
         bool ok=ui.grab().save(folder+"/ui-menu.png");
+        for (const auto& [button, dialog, file] : {
+            std::tuple{"settingsButton", "settingsDialog", "/ui-settings.png"},
+            std::tuple{"guideButton", "guideDialog", "/ui-guide.png"},
+            std::tuple{"exitButton", "exitDialog", "/ui-exit.png"}
+        }) {
+            ui.findChild<QPushButton*>(button)->click();
+            auto popup = ui.findChild<QDialog*>(dialog);
+            app.processEvents();
+            ok = popup->grab().save(folder + file) && ok;
+            popup->reject();
+        }
         ui.playButton->click();app.processEvents();
         ok=ui.grab().save(folder+"/ui-levels.png") && ok;
     if(ui.pages->currentIndex()!=3)return false;
