@@ -12,6 +12,7 @@ class ContractSession : public QObject {
     QTimer deadline;
     QByteArray buffer;
     enum Phase { Idle, Hello, MapPending, ConfigPending, FramePending, Playing, Ended, Closing, Failed } phase=Idle;
+    QHash<QString,QVector<int>> costs;
     int requestedLevel=1;
     qint64 latestTick=-1;
     QString engineRoot;
@@ -68,9 +69,27 @@ class ContractSession : public QObject {
             ui.scene->selected.reset();ui.receiveMap(m);phase=ConfigPending;return;
         }
         if(phase==ConfigPending && type=="config") {
+            costs.clear();
+            QJsonArray definitions;
+            if(!engineRoot.isEmpty()){
+                QFile file(QDir(engineRoot).filePath("engine/config/tower.json"));
+                if(file.open(QIODevice::ReadOnly))definitions=QJsonDocument::fromJson(file.readAll()).array();
+            }
             QVector<TowerType> towers;
             for(auto v:o["towers"].toArray()){
-                auto t=v.toObject();towers.append({t["type"].toString(),t["name"].toString(),t["icon"].toString(),t["cost"].toInt()});
+                auto t=v.toObject();
+                QString key=t["type"].toString();
+                QVector<int> prices{t["cost"].toInt()};
+                if(engineRoot.isEmpty() && (key=="arrow" || key=="slow")){
+                    prices.append(key=="arrow"?50:60);prices.append(key=="arrow"?80:90);
+                }else for(auto entry:definitions){
+                    auto def=entry.toObject();if(def["type"].toString()!=key)continue;
+                    for(auto l:def["levels"].toArray()){
+                        int cost=l.toObject()["upgrade_cost"].toInt();if(cost>0)prices.append(cost);
+                    }
+                }
+                costs.insert(key,prices);
+                towers.append({t["type"].toString(),t["name"].toString(),t["icon"].toString(),t["cost"].toInt()});
             }
             QHash<QString,EnemyType> enemies;
             for(auto v:o["enemies"].toArray()){
@@ -85,7 +104,11 @@ class ContractSession : public QObject {
             Frame f;f.continuousCoordinates=true;f.gold=o["gold"].toInt();f.health=o["hp"].toInt();f.wave=o["wave"].toInt();
             f.speed=o["speed"].toInt();f.paused=o["paused"].toBool();f.canNextWave=f.wave<3;
             for(auto v:o["towers"].toArray()){
-                auto a=v.toArray();f.towers.append({QString::number(a.at(0).toInt()),a.at(1).toString(),point(a,2).toPoint(),a.at(4).toInt()});
+                auto a=v.toArray();Tower tower{QString::number(a.at(0).toInt()),a.at(1).toString(),point(a,2).toPoint(),a.at(4).toInt()};
+                auto prices=costs.value(tower.type);tower.upgradeCost=prices.value(tower.level,-1);
+                int spent=0;for(int i=0;i<tower.level && i<prices.size();++i)spent+=prices[i];
+                tower.refund=tower.level<=prices.size()?spent*3/5:-1;
+                f.towers.append(tower);
             }
             for(auto v:o["enemies"].toArray()){
                 auto a=v.toArray();f.enemies.append({QString::number(a.at(0).toInt()),a.at(1)=="runner"?MonsterKind::Runner:MonsterKind::Normal,point(a,2),a.at(4).toDouble(),a.at(5).toDouble(),a.at(1).toString()});

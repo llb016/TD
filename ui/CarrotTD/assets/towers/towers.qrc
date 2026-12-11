@@ -13,5 +13,8 @@
     <file>moon-2.png</file>
     <file>moon-3.png</file>
   </qresource>
-  <qresource prefix="/menu"><file alias="cover.png">../menu/cover.png</file><file alias="levels.png">../menu/levels.png</file></qresource>
+  <qresource prefix="/menu">
+    <file alias="cover.png">../menu/cover-user.png</file>
+    <file alias="levels.png">../menu/levels-garden.png</file>
+  </qresource>
 </RCC>

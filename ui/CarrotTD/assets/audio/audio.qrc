@@ -1,0 +1,8 @@
+<RCC>
+  <qresource prefix="/audio">
+    <file>garden-theme.wav</file>
+    <file>select.wav</file>
+    <file>build.wav</file>
+    <file>wave.wav</file>
+  </qresource>
+</RCC>

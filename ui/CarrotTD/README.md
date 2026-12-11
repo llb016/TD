@@ -25,6 +25,6 @@ Python 3.10.11、Qt 6.10.2、Qt Creator 20.0.1、MinGW 13.1，CMake 工程使用
 
 ## 构建与检查
 
-使用 Qt Creator 打开 CMakeLists.txt，选择 Qt 6 Desktop MinGW 套件并构建。CarrotTD --smoke 检查本地界面，CarrotTD --contract-smoke 检查模拟进程、建塔拒绝、状态、结算、复用进程重开与关窗。运行模拟检查时清空 CARROTTD_ENGINE_ROOT。
+使用 Qt Creator 打开 CMakeLists.txt，选择安装有 Qt Multimedia 的 Qt 6 Desktop MinGW 套件并构建。CarrotTD --smoke 检查本地界面、弹窗和快捷键，CarrotTD --contract-smoke 检查模拟进程、建塔拒绝、状态、结算、复用进程重开与关窗。运行模拟检查时清空 CARROTTD_ENGINE_ROOT。
 
 联调脚本优先启动 play 中的交付版，也可识别项目内 build* 目录及其 Debug、Release、RelWithDebInfo 子目录的构建结果。Qt Creator 使用外部构建目录时，可将 CARROTTD_EXE 指向实际生成的 CarrotTD.exe。真实模式会向上寻找含 engine/main.py 的团队仓库根目录，CARROTTD_ENGINE_ROOT 可显式指定其他位置。
