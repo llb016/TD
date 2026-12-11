@@ -10,6 +10,8 @@ import json
 import math
 from pathlib import Path
 
+from .grid import _rasterize
+
 CONFIG_FILES = ("map", "tower", "enemy", "wave")
 
 
@@ -89,8 +91,11 @@ def _list(value, file: str, path: str, min_len: int = 0) -> list:
 
 
 def _select(data, key: str, value, file: str) -> dict:
-    """配置文件可以是「单条记录」或「记录数组」，按 key=value 选出本次要用的那条。"""
-    items = data if isinstance(data, list) else [data]
+    """按编号选择配置。原有单条记录也可在 levels 中追加关卡。"""
+    if isinstance(data, dict):
+        items = [data, *_list(data.get("levels", []), file, "levels")]
+    else:
+        items = data if isinstance(data, list) else [data]
     for item in items:
         if isinstance(item, dict) and item.get(key) == value:
             return item
@@ -115,17 +120,11 @@ def _records(data, key: str, file: str) -> list[dict]:
 # ---------------------------------------------------------------- 各文件校验
 
 
-def _validate_map(cfg: dict, file: str) -> dict:
-    level_id = _int(_need(cfg, "id", file, "<root>"), file, "id", 1)
-    name = _str(_need(cfg, "name", file, "<root>"), file, "name")
-    grid = _need(cfg, "grid", file, "<root>")
-    width = _int(_need(grid, "width", file, "grid"), file, "grid.width", 1)
-    height = _int(_need(grid, "height", file, "grid"), file, "grid.height", 1)
-
-    points = _list(_need(cfg, "path", file, "<root>"), file, "path", 2)
+def _validate_path(raw, file: str, field: str, width: int, height: int) -> list:
+    points = _list(raw, file, field, 2)
     path: list[list[int]] = []
     for index, point in enumerate(points):
-        where = f"path[{index}]"
+        where = f"{field}[{index}]"
         _list(point, file, where, 2)
         if len(point) != 2:
             raise ConfigError(file, where, "必须是 [x, y] 两个整数")
@@ -142,6 +141,52 @@ def _validate_map(cfg: dict, file: str) -> dict:
                     file, where, f"相邻点必须同行或同列：({px}, {py}) → ({x}, {y})"
                 )
         path.append([x, y])
+    return path
+
+
+def _validate_routes(raw, file: str, width: int, height: int, goal: list) -> list:
+    routes = []
+    route_ids = set()
+    portals = {}
+    for index, entry in enumerate(_list(raw, file, "routes", 1)):
+        field = f"routes[{index}]"
+        route_id = _str(_need(entry, "id", file, field), file, f"{field}.id")
+        if route_id in route_ids:
+            raise ConfigError(file, f"{field}.id", f"重复路线 {route_id!r}")
+        route_ids.add(route_id)
+        legs_field = f"{field}.legs"
+        raw_legs = _list(_need(entry, "legs", file, field), file, legs_field, 1)
+        legs = [_validate_path(leg, file, f"{legs_field}[{i}]", width, height)
+                for i, leg in enumerate(raw_legs)]
+        if legs[-1][-1] != goal:
+            raise ConfigError(file, legs_field, "路线必须终止于共同的终点")
+        for before, after in zip(legs, legs[1:]):
+            entrance, exit_cell = tuple(before[-1]), tuple(after[0])
+            if portals.setdefault(entrance, exit_cell) != exit_cell:
+                raise ConfigError(file, legs_field, f"入口 {entrance} 指向多个出口")
+        routes.append({"id": route_id, "legs": legs})
+
+    entrances = set(portals)
+    if entrances.intersection(portals.values()):
+        raise ConfigError(file, "routes", "传送门入口不能同时充当出口")
+    for index, route in enumerate(routes):
+        for leg_index, leg in enumerate(route["legs"]):
+            hit = entrances & _rasterize(leg)
+            if leg_index < len(route["legs"]) - 1 and tuple(leg[-1]) not in _rasterize(leg[:-1]):
+                hit.discard(tuple(leg[-1]))
+            if hit:
+                raise ConfigError(file, f"routes[{index}].legs[{leg_index}]",
+                                  f"行走路段提前经过传送门入口 {min(hit)}")
+    return routes
+
+
+def _validate_map(cfg: dict, file: str) -> dict:
+    level_id = _int(_need(cfg, "id", file, "<root>"), file, "id", 1)
+    name = _str(_need(cfg, "name", file, "<root>"), file, "name")
+    grid = _need(cfg, "grid", file, "<root>")
+    width = _int(_need(grid, "width", file, "grid"), file, "grid.width", 1)
+    height = _int(_need(grid, "height", file, "grid"), file, "grid.height", 1)
+    path = _validate_path(_need(cfg, "path", file, "<root>"), file, "path", width, height)
 
     blocked_raw = cfg.get("blocked", [])
     blocked = []
@@ -156,13 +201,18 @@ def _validate_map(cfg: dict, file: str) -> dict:
             raise ConfigError(file, where, f"({x}, {y}) 越界，地图为 {width}x{height}")
         blocked.append([x, y])
 
-    return {
+    result = {
         "id": level_id,
         "name": name,
         "grid": {"width": width, "height": height},
         "path": path,
         "blocked": blocked,
     }
+    if "routes" in cfg:
+        result["routes"] = _validate_routes(cfg["routes"], file, width, height, path[-1])
+        if result["routes"][0]["legs"][0][0] != path[0]:
+            raise ConfigError(file, "routes[0].legs[0]", "首条路线须与 path 使用相同起点")
+    return result
 
 
 def _validate_effect(cfg: dict, file: str, where: str) -> dict:
@@ -239,7 +289,7 @@ def _validate_enemy(cfg: dict, file: str) -> dict:
     }
 
 
-def _validate_waves(cfg: dict, file: str, enemy_types: set[str]) -> dict:
+def _validate_waves(cfg: dict, file: str, enemy_types: set[str], route_ids: set[str]) -> dict:
     level_id = _int(_need(cfg, "level_id", file, "<root>"), file, "level_id", 1)
     where = f"wave[level_id={level_id}]"
     start_gold = _int(_need(cfg, "start_gold", file, where), file, f"{where}.start_gold", 0)
@@ -270,6 +320,11 @@ def _validate_waves(cfg: dict, file: str, enemy_types: set[str]) -> dict:
                     "delay": _num(_need(group, "delay", file, gat), file, f"{gat}.delay", 0),
                 }
             )
+            if "route" in group:
+                route_id = _str(group["route"], file, f"{gat}.route")
+                if route_id not in route_ids:
+                    raise ConfigError(file, f"{gat}.route", f"地图上没有路线 {route_id!r}")
+                groups[-1]["route"] = route_id
         waves.append({"groups": groups})
 
     return {"level_id": level_id, "start_gold": start_gold, "start_hp": start_hp, "waves": waves}
@@ -312,6 +367,7 @@ def load(dir_path, level_id: int = 1) -> dict:
         _select(raw["wave"], "level_id", level_id, wave_file),
         wave_file,
         {enemy["type"] for enemy in enemies},
+        {route["id"] for route in map_cfg.get("routes", ())},
     )
 
     return {"level_id": level_id, "map": map_cfg, "towers": towers, "enemies": enemies, "waves": wave_cfg}

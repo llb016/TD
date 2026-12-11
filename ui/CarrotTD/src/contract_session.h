@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QUuid>
 #include <QCoreApplication>
+#include <QSet>
 
 class ContractSession : public QObject {
     InterfaceWindow& ui;
@@ -33,7 +34,8 @@ class ContractSession : public QObject {
         QString detail=o["msg"].toString(o["message"].toString());
         if(detail.isEmpty()){
             static const QHash<QString,QString> descriptions={
-                {"occupied","该格已被占用"},{"not_implemented","引擎功能尚未实现"},
+                {"occupied","该格已被占用"},{"blocked","该格不可建塔"},
+                {"not_implemented","引擎功能尚未实现"},
                 {"bad_command","指令无效"},{"config_error","引擎配置错误"}
             };
             detail=descriptions.value(code,"引擎提示");
@@ -57,14 +59,45 @@ class ContractSession : public QObject {
         if(phase==MapPending && type=="map") {
             Map m;auto grid=o["grid"].toObject();
             m.columns=grid["width"].toInt();m.rows=grid["height"].toInt();
-            QVector<QPointF> path;
-            for(auto v:o["path"].toArray())path.append(point(v.toArray()));
-            m.paths={path};m.spawns={point(o["start"].toArray())};m.goal=point(o["end"].toArray());
+            m.goal=point(o["end"].toArray());
+            const auto routeData=o["routes"].toArray();
+            if(routeData.isEmpty()){
+                QVector<QPointF> path;
+                for(auto v:o["path"].toArray())path.append(point(v.toArray()));
+                m.paths={path};
+                m.spawns={point(o["start"].toArray())};
+            }else{
+                QVector<QPair<QPointF,QPointF>> portals;
+                for(auto route:routeData){
+                    QVector<QPointF> previousLeg;
+                    for(auto v:route.toObject()["legs"].toArray()){
+                        QVector<QPointF> leg;
+                        for(auto cell:v.toArray())leg.append(point(cell.toArray()));
+                        if(leg.isEmpty())continue;
+                        if(previousLeg.isEmpty()){
+                            if(!m.spawns.contains(leg.first()))m.spawns.append(leg.first());
+                        }else{
+                            const auto pair=qMakePair(previousLeg.last(),leg.first());
+                            if(!portals.contains(pair))portals.append(pair);
+                        }
+                        m.paths.append(leg);
+                        previousLeg=leg;
+                    }
+                }
+                for(int pair=0;pair<portals.size();++pair){
+                    m.portals.append({portals[pair].first,pair,false});
+                    m.portals.append({portals[pair].second,pair,true});
+                }
+            }
+            QSet<QPoint> blocked;
+            for(auto cell:o["blocked"].toArray())blocked.insert(point(cell.toArray()).toPoint());
             for(int y=0;y<m.rows;++y)for(int x=0;x<m.columns;++x) {
-                bool road=false;
-                for(int i=1;i<path.size();++i)
-                    road |= QRect(path[i-1].toPoint(),path[i].toPoint()).normalized().contains({x,y});
-                if(!road)m.buildable.append({x,y});
+                const QPoint cell{x,y};
+                bool reserved=blocked.contains(cell);
+                for(const auto& path:m.paths)
+                    for(int i=1;i<path.size();++i)
+                        reserved|=QRect(path[i-1].toPoint(),path[i].toPoint()).normalized().contains(cell);
+                if(!reserved)m.buildable.append(cell);
             }
             ui.scene->selected.reset();ui.receiveMap(m);phase=ConfigPending;return;
         }

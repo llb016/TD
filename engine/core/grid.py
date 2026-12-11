@@ -50,10 +50,12 @@ class Grid:
     blocked: set
     occupied: dict
 
-    def __init__(self, width: int, height: int, path_cells=(), blocked=()) -> None:
+    def __init__(self, width: int, height: int, path_cells=(), blocked=(), *, path_sections=()) -> None:
         self.width = int(width)
         self.height = int(height)
         self.path_cells = _rasterize(path_cells)
+        for section in path_sections:
+            self.path_cells.update(_rasterize(section))
         self.blocked = {(int(x), int(y)) for x, y in blocked}
         self.occupied: dict[tuple[int, int], int] = {}
         self._forbidden = self.path_cells | self.blocked

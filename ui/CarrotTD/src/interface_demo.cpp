@@ -23,6 +23,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QFileInfo>
 #include <QPainter>
 #include <algorithm>
 #include <cmath>
@@ -665,12 +666,13 @@ public:
     MapScene* scene=new MapScene;
     QPushButton *playButton,*startButton,*nextButton,*pauseButton,*speedButton,*upgradeButton,*sellButton;
     QPushButton *platformMapButton,*cubeMapButton;
+    QPushButton* portalLevelButton=nullptr;
     QPushButton *restartButton,*demoWinButton,*demoLoseButton,*demoExitButton;
     QVector<QPushButton*> towerButtons;
     QLabel *hud,*selection,*notice,*resultTitle,*resultSummary;
 
     bool contract=false; std::function<bool()> closePending;
-    InterfaceWindow(bool useContract, bool usePreferences)
+    InterfaceWindow(bool useContract, bool usePreferences, bool hasPortalLevel=false)
         : contract(useContract), persistPreferences(usePreferences),
           preferences(usePreferences ? loadGamePreferences() : GamePreferences{}),
           audio(usePreferences) {
@@ -736,7 +738,8 @@ public:
         const auto levelButton=[&](int level,qreal x){
             const auto name=contract&&level==1?QStringLiteral("林间小道"):stageName(level);
             auto button=new LevelCard(level,name,contract,choose);
-            choose->bind(button,{contract?.385:x,.345,.230,.413});
+            const qreal position=contract?(hasPortalLevel?.255:.385):x;
+            choose->bind(button,{position,.345,.230,.413});
             if(contract&&level!=1)button->hide();
             connect(button,&QPushButton::clicked,this,[this,level]{currentLevel=level;setWindowTitle(level==1?QStringLiteral("保卫萝卜"):QStringLiteral("保卫萝卜 · ")+stageName(level));request(Action::Start);});
             return button;
@@ -744,6 +747,15 @@ public:
         startButton=levelButton(1,.126);
         platformMapButton=levelButton(2,.385);
         cubeMapButton=levelButton(3,.644);
+        if(contract&&hasPortalLevel){
+            portalLevelButton=new LevelCard(1,stageName(1),false,choose);
+            choose->bind(portalLevelButton,{.515,.345,.230,.413});
+            connect(portalLevelButton,&QPushButton::clicked,this,[this]{
+                currentLevel=2;
+                setWindowTitle(QStringLiteral("保卫萝卜 · 春芽秘径"));
+                request(Action::Start);
+            });
+        }
         auto back=new QPushButton(QStringLiteral("返回首页"),choose);
         back->setCursor(Qt::PointingHandCursor);
         choose->bind(back,{.045,.067,.106,.065});
@@ -1722,11 +1734,46 @@ int main(int argc,char** argv) {
     QFontDatabase::addApplicationFont(fonts+"msyh.ttc");
     QFontDatabase::addApplicationFont(fonts+"msyhbd.ttc");
 #endif
-    const bool contract = app.arguments().contains("--contract") || app.arguments().contains("--contract-smoke");
+    const bool portalSmoke=app.arguments().contains("--portal-smoke");
+    const bool contract = portalSmoke || app.arguments().contains("--contract")
+        || app.arguments().contains("--contract-smoke");
+    const auto engineRoot=qEnvironmentVariable("CARROTTD_ENGINE_ROOT");
+    const bool portalAvailable=contract && !engineRoot.isEmpty()
+        && QFileInfo(QDir(engineRoot).filePath("engine/core/portal_path.py")).isFile();
     const bool usePreferences = !app.arguments().contains("--smoke")
-        && !app.arguments().contains("--contract-smoke") && !app.arguments().contains("--snapshots");
-    InterfaceWindow ui(contract, usePreferences);
-    if(contract){ContractSession session(ui,qEnvironmentVariable("CARROTTD_ENGINE_ROOT"));ui.show();
+        && !portalSmoke && !app.arguments().contains("--contract-smoke")
+        && !app.arguments().contains("--snapshots");
+    InterfaceWindow ui(contract,usePreferences,portalAvailable);
+    if(contract){ContractSession session(ui,engineRoot);ui.show();
+        if(portalSmoke){
+            if(!ui.portalLevelButton)return 30;
+            ui.playButton->click();
+            if(!ui.portalLevelButton->isVisible())return 31;
+            ui.portalLevelButton->click();
+            if(!waitFor([&]{return ui.gameActive()&&ui.scene->map.portals.size()==4;},6000))return 32;
+            const auto& map=ui.scene->map;
+            if(map.columns!=19 || map.spawns.size()!=2 || map.paths.size()!=4
+               || map.buildable.contains(QPoint(9,1)) || !map.buildable.contains(QPoint(10,5)))return 33;
+            clickMap(ui.scene,{9,1});
+            ui.towerButtons.first()->click();
+            if(!waitFor([&]{return ui.notice->text().contains("blocked");},5000))return 34;
+            for(int speed:{2,3}){
+                ui.speedButton->click();
+                if(!waitFor([&]{return ui.scene->frame.speed==speed;},5000))return 35;
+            }
+            const auto bothPortalsCrossed=[&]{
+                bool upper=false,lower=false;
+                for(const auto& enemy:ui.scene->frame.enemies){
+                    const auto pos=enemy.position;
+                    upper|=qAbs(pos.y()-8.5)<.01 && pos.x()>=11.5;
+                    lower|=qAbs(pos.y()-1.5)<.01 && pos.x()>=12.5;
+                }
+                return upper&&lower;
+            };
+            if(!waitFor(bothPortalsCrossed,9000))return 36;
+            ui.close();
+            return waitFor([&]{return !ui.isVisible();},5000)?0:37;
+        }
         if(app.arguments().contains("--contract-smoke")){
             ui.playButton->click();ui.startButton->click();
             auto wait=[&](auto predicate){QElapsedTimer elapsed;elapsed.start();while(!predicate() && elapsed.elapsed()<6000)waitForEvents(15);return predicate();};

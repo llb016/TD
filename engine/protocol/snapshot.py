@@ -18,7 +18,8 @@ def snapshot(world) -> dict:
 
     enemies = []
     for enemy in world.enemies:
-        x, y = world.path.pos_at(enemy.s)
+        path = getattr(enemy, "path", None) or world.path
+        x, y = path.pos_at(enemy.s)
         enemies.append([enemy.id, enemy.type, _r(x), _r(y), _r(enemy.hp), _r(enemy.max_hp)])
 
     bullets = [
