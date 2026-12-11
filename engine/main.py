@@ -210,17 +210,19 @@ class Engine:
             raise SystemExit(2) from exc
 
         map_cfg = self.cfg["map"]
-        self.emit(
-            {
-                "type": "map",
-                "id": map_cfg["id"],
-                "name": map_cfg["name"],
-                "grid": map_cfg["grid"],
-                "path": map_cfg["path"],
-                "start": map_cfg["path"][0],
-                "end": map_cfg["path"][-1],
-            }
-        )
+        map_msg = {
+            "type": "map",
+            "id": map_cfg["id"],
+            "name": map_cfg["name"],
+            "grid": map_cfg["grid"],
+            "path": map_cfg["path"],
+            "start": map_cfg["path"][0],
+            "end": map_cfg["path"][-1],
+        }
+        if "routes" in map_cfg:
+            map_msg["routes"] = map_cfg["routes"]
+            map_msg["blocked"] = map_cfg["blocked"]
+        self.emit(map_msg)
         self.emit(
             {
                 "type": "config",

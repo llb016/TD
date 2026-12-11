@@ -10,6 +10,7 @@ from enum import Enum
 
 from .grid import Grid
 from .path import Path
+from .portal_path import PortalPath
 
 
 class Phase(str, Enum):
@@ -25,13 +26,17 @@ class World:
         self.rng = random.Random(seed)
 
         map_cfg = cfg["map"]
+        routes = map_cfg.get("routes", ())
+        self.routes = {route["id"]: PortalPath(route["legs"]) for route in routes}
+        sections = (leg for route in routes for leg in route["legs"])
         self.grid = Grid(
             map_cfg["grid"]["width"],
             map_cfg["grid"]["height"],
-            path_cells=map_cfg["path"],
+            path_cells=() if routes else map_cfg["path"],
             blocked=map_cfg.get("blocked", ()),
+            path_sections=sections,
         )
-        self.path = Path(map_cfg["path"])
+        self.path = self.routes[routes[0]["id"]] if routes else Path(map_cfg["path"])
 
         self.tick = 0
         self.gold = int(cfg["waves"]["start_gold"])

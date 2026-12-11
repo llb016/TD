@@ -53,7 +53,8 @@ def advance(world, dt: float) -> None:
             if due > world.wave_elapsed + EPSILON:
                 break
             cfg = world.enemy_types[group["enemy_type"]]
-            world.enemies.append(Enemy(world.next_id(), cfg, world.path))
+            path = world.routes[group["route"]] if "route" in group else world.path
+            world.enemies.append(Enemy(world.next_id(), cfg, path))
             world.group_spawned[index] += 1
 
     world.wave_elapsed += dt

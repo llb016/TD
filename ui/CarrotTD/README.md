@@ -4,7 +4,7 @@
 
 - 双击 play/CarrotTD.exe 进入本地三关演示。春芽秘径、双翼回廊、溪谷折径均使用静态怪物预览，可手动切换波次。
 - 双击“联调-模拟引擎.cmd”，选择林间小道后，Qt 自动启动随程序提供的 Python 模拟服务。
-- 双击“联调-真实引擎.cmd”，选择林间小道后，Qt 自动启动团队引擎。脚本会向上查找本仓库的 engine/main.py。其他机器可将 CARROTTD_ENGINE_ROOT 指向含 engine 文件夹的目录。
+- 双击“联调-真实引擎.cmd”，然后选择「林间小道」或「春芽秘径」。新版真实引擎支持春芽秘径的两对传送阵。脚本会向上查找本仓库的 engine/main.py。其他机器可将 CARROTTD_ENGINE_ROOT 指向含 engine 文件夹的目录。
 - Qt Creator 的运行参数设为 --contract 即可进入联调模式。在运行环境中指定 CARROTTD_ENGINE_ROOT 可接真实引擎，留空使用模拟服务。
 
 ## 本机环境

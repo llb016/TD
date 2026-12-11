@@ -5,19 +5,46 @@
   "waves": [
     {
       "groups": [
-        { "enemy_type": "grunt", "count": 5, "interval": 1.2, "delay": 0 }
+        {"enemy_type": "grunt", "count": 5, "interval": 1.2, "delay": 0}
       ]
     },
     {
       "groups": [
-        { "enemy_type": "grunt", "count": 6, "interval": 1.0, "delay": 0 },
-        { "enemy_type": "runner", "count": 3, "interval": 1.6, "delay": 3.0 }
+        {"enemy_type": "grunt", "count": 6, "interval": 1.0, "delay": 0},
+        {"enemy_type": "runner", "count": 3, "interval": 1.6, "delay": 3.0}
       ]
     },
     {
       "groups": [
-        { "enemy_type": "runner", "count": 4, "interval": 1.2, "delay": 0 },
-        { "enemy_type": "grunt", "count": 8, "interval": 0.8, "delay": 2.0 }
+        {"enemy_type": "runner", "count": 4, "interval": 1.2, "delay": 0},
+        {"enemy_type": "grunt", "count": 8, "interval": 0.8, "delay": 2.0}
+      ]
+    }
+  ],
+  "levels": [
+    {
+      "level_id": 2,
+      "start_gold": 150,
+      "start_hp": 18,
+      "waves": [
+        {
+          "groups": [
+            {"enemy_type": "grunt", "route": "upper", "count": 3, "interval": 1.8, "delay": 0},
+            {"enemy_type": "grunt", "route": "lower", "count": 2, "interval": 1.8, "delay": 1}
+          ]
+        },
+        {
+          "groups": [
+            {"enemy_type": "grunt", "route": "lower", "count": 6, "interval": 1.0, "delay": 0},
+            {"enemy_type": "runner", "route": "upper", "count": 3, "interval": 1.6, "delay": 3.0}
+          ]
+        },
+        {
+          "groups": [
+            {"enemy_type": "runner", "route": "lower", "count": 4, "interval": 1.2, "delay": 0},
+            {"enemy_type": "grunt", "route": "upper", "count": 8, "interval": 0.8, "delay": 2.0}
+          ]
+        }
       ]
     }
   ]

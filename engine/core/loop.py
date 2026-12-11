@@ -43,7 +43,7 @@ def _move_enemies(world) -> set[int]:
     for enemy in world.enemies:
         if not enemy.alive:
             continue
-        if enemy.step(DT, world.path):
+        if enemy.step(DT, enemy.path or world.path):
             continue
         world.leaks += 1
         leaked.add(enemy.id)
@@ -67,7 +67,7 @@ def _cleanup(world, leaked) -> None:
             continue
         world.kills += 1
         world.gold += enemy.gold_reward
-        x, y = world.path.pos_at(enemy.s)
+        x, y = (enemy.path or world.path).pos_at(enemy.s)
         world.emit(events.kill(world.tick, enemy.id, enemy.type, enemy.gold_reward, x, y))
         world.emit(events.gold(world.tick, enemy.gold_reward, world.gold))
     world.enemies = survivors
