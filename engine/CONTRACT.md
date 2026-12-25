@@ -111,6 +111,7 @@ Event = {"type": str, "tick": int, ...}   # type ∈ kill | leak | wave | result
 
 | type | 参数 | 说明 |
 |---|---|---|
+| `HELLO` | — | 握手，回 `HELLO_ACK` |
 | `start` | `level_id: int` | 开局 |
 | `place_tower` | `tower_type: str`, `cell: [x, y]` | 建塔 |
 | `upgrade_tower` | `tower_id: int` | 升级 |
@@ -118,9 +119,10 @@ Event = {"type": str, "tick": int, ...}   # type ∈ kill | leak | wave | result
 | `next_wave` | `wave_index: int` | 立即开下一波 |
 | `set_speed` | `value: int` | 1 / 2 / 3 |
 | `pause` / `resume` | — | 暂停 / 继续 |
-| `exit` | — | 退出 |
+| `toggle_focus` | `target_kind: "enemy"\|"obstacle"`, `target_id: int` | 点击集火：锁定/取消锁定；无效 ID 回 `info(bad_command)` |
+| `exit` | — | 退出，回 `BYE` 后退出码 0 |
 
-引擎 → 界面：`map`（开局一次）、`config`（开局一次）、`state`（每帧快照）、`event`（`kill/leak/wave/result/gold/info`）。
+引擎 → 界面：`HELLO_ACK`、`map`（开局一次）、`config`（开局一次）、`state`（每帧快照）、`event`（`kill/leak/wave/result/gold/info`）、`BYE`、`engine_error`。
 
 ### 3.1 每帧快照 `state`（字段名冻结，只增不改）
 
@@ -137,6 +139,8 @@ Event = {"type": str, "tick": int, ...}   # type ∈ kill | leak | wave | result
 | `towers` | 紧凑数组 | `[id, type, x, y, level]` |
 | `enemies` | 紧凑数组 | `[id, type, x, y, hp, max_hp]` |
 | `bullets` | 紧凑数组 | `[id, x, y, target_id]` |
+| `focus` | 对象或 `null`（可选扩展） | 当前锁定目标 `{"kind": "enemy"\|"obstacle", "id": int}`；未锁定为 `null` |
+| `obstacles` | 数组（可选扩展） | 可破坏障碍 `[{"id", "cell": [x,y], "size": [w,h], "hp", "max_hp"}]`；旧界面可忽略 |
 
 ### 3.2 事件负载 `event`
 

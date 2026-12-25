@@ -35,6 +35,7 @@ def resolve(world, dt: float) -> list:
     """
     now = _now(world)
     dt = float(dt)
+    focus = getattr(world, "focus", None)
 
     for tower in sorted(world.towers.values(), key=lambda item: item.id):
         tower.cooldown -= dt
@@ -42,7 +43,7 @@ def resolve(world, dt: float) -> list:
             continue
         tower.cooldown = 0.0  # 无目标时不对齐成负值，避免空转累积
 
-        target = tower.target(world.enemies)
+        target = focus.target_for(tower) if focus is not None else tower.target(world.enemies)
         if target is None:
             continue
         tower.cooldown = tower.interval
@@ -66,7 +67,9 @@ def resolve(world, dt: float) -> list:
                 )
             )
 
-    alive_by_id = {enemy.id: enemy for enemy in world.enemies}
+    alive_by_id = focus.projectile_targets() if focus is not None else {
+        enemy.id: enemy for enemy in world.enemies
+    }
     for bullet in list(world.bullets):
         target = alive_by_id.get(bullet.target_id)
         if target is not None and not target.alive:
@@ -77,6 +80,8 @@ def resolve(world, dt: float) -> list:
         if bullet.slow is not None and target.alive:
             target.apply_slow(bullet.slow[0], bullet.slow[1], now)
 
+    if focus is not None:
+        focus.cleanup()
     return []
 
 

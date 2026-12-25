@@ -1,12 +1,20 @@
+import json
+import subprocess
+import sys
 import unittest
+from pathlib import Path
 
 from engine.core.combat import place_tower
 from engine.core.entities.bullet import Bullet
 from engine.core.entities.enemy import Enemy
 from engine.core.entities.tower import Tower
 from engine.core.world import World
+from engine.protocol import commands
+from engine.protocol.snapshot import snapshot
 
-from focus_fire import FocusFire, TargetRef
+from engine.core.focus_fire import FocusFire, TargetRef
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 TOWER = {
@@ -122,6 +130,59 @@ class FocusFireTests(unittest.TestCase):
             self.lock.add_obstacle((1, 1), float("nan"))
         self.assertEqual(self.world.grid.occupied, {})
         self.assertEqual(self.lock.obstacles, {})
+
+
+class FocusFireProtocolTests(unittest.TestCase):
+    """toggle_focus 指令解析、快照扩展字段与 stdio 集成。"""
+
+    def test_parse_toggle_focus(self):
+        cmd = commands.parse('{"type":"toggle_focus","target_kind":"enemy","target_id":12}')
+        self.assertEqual(cmd, {"type": "toggle_focus", "target_kind": "enemy", "target_id": 12})
+        for bad in (
+            '{"type":"toggle_focus","target_kind":"tower","target_id":1}',
+            '{"type":"toggle_focus","target_kind":"enemy","target_id":0}',
+            '{"type":"toggle_focus","target_kind":"enemy","target_id":true}',
+            '{"type":"toggle_focus","target_kind":"enemy"}',
+        ):
+            with self.assertRaises(commands.CommandError):
+                commands.parse(bad)
+
+    def test_snapshot_exposes_lock_and_obstacles(self):
+        world = World.create(1, {
+            "map": {"grid": {"width": 10, "height": 6}, "path": [(0, 0), (9, 0)], "blocked": []},
+            "waves": {"start_gold": 150, "start_hp": 20},
+            "enemies": [ENEMY], "towers": [TOWER],
+        })
+        obstacle = world.focus.add_obstacle((2, 2), 25, (2, 1))
+        self.assertTrue(world.focus.toggle("obstacle", obstacle.id))
+        state = snapshot(world)
+        self.assertEqual(state["focus"], {"kind": "obstacle", "id": obstacle.id})
+        self.assertEqual(state["obstacles"], [{
+            "id": obstacle.id, "cell": [2, 2], "size": [2, 1], "hp": 25.0, "max_hp": 25.0,
+        }])
+
+    def test_stdio_toggle_focus_flow(self):
+        payload = "\n".join([
+            '{"type":"HELLO"}',
+            '{"type":"start","level_id":1}',
+            '{"type":"toggle_focus","target_kind":"enemy","target_id":999}',
+            '{"type":"exit"}',
+            "",
+        ])
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "engine.main", "--stdio"],
+            cwd=str(ROOT), input=payload, capture_output=True, text=True,
+            encoding="utf-8", timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        messages = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+        self.assertEqual(messages[0]["type"], "HELLO_ACK")
+        self.assertEqual(messages[-1]["type"], "BYE")
+        states = [m for m in messages if m["type"] == "state"]
+        self.assertTrue(states)
+        self.assertIn("focus", states[0])
+        self.assertIn("obstacles", states[0])
+        self.assertTrue(any(m["type"] == "info" and m["code"] == "bad_command" for m in messages))
 
 
 if __name__ == "__main__":

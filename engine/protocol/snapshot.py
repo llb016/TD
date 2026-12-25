@@ -26,7 +26,7 @@ def snapshot(world) -> dict:
         [bullet.id, _r(bullet.x), _r(bullet.y), bullet.target_id] for bullet in world.bullets
     ]
 
-    return {
+    state = {
         "type": "state",
         "tick": int(world.tick),
         "gold": int(world.gold),
@@ -38,3 +38,20 @@ def snapshot(world) -> dict:
         "enemies": enemies,
         "bullets": bullets,
     }
+
+    # 点击集火扩展字段：保留旧字段，旧界面可直接忽略这两个新键。
+    focus = getattr(world, "focus", None)
+    if focus is not None:
+        locked = focus.locked
+        state["focus"] = None if locked is None else {"kind": locked.kind, "id": locked.id}
+        state["obstacles"] = [
+            {
+                "id": int(obstacle.id),
+                "cell": [int(obstacle.cell[0]), int(obstacle.cell[1])],
+                "size": [int(obstacle.size[0]), int(obstacle.size[1])],
+                "hp": _r(obstacle.hp),
+                "max_hp": _r(obstacle.max_hp),
+            }
+            for obstacle in focus.obstacles.values()
+        ]
+    return state

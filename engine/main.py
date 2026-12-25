@@ -191,6 +191,10 @@ class Engine:
         elif ctype == "next_wave":
             if not waves_mod.request_wave(world, cmd["wave_index"]):
                 self.emit(events.info("bad_command", world.tick))
+        elif ctype == "toggle_focus":
+            focus = getattr(world, "focus", None)
+            if focus is None or not focus.toggle(cmd["target_kind"], cmd["target_id"]):
+                self.emit(events.info("bad_command", world.tick))
         return True
 
     def _change_gold(self, delta: int) -> None:

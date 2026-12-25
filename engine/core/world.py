@@ -8,6 +8,7 @@ from __future__ import annotations
 import random
 from enum import Enum
 
+from .focus_fire import FocusFire
 from .grid import Grid
 from .path import Path
 from .portal_path import PortalPath
@@ -61,6 +62,7 @@ class World:
         self.kills = 0
         self.leaks = 0
         self._next_id_value = 1
+        self.focus = FocusFire(self)
 
     @classmethod
     def create(cls, level_id: int, cfg: dict, seed: int = 0) -> "World":

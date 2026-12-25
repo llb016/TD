@@ -17,6 +17,7 @@ KNOWN_TYPES = (
     "set_speed",
     "pause",
     "resume",
+    "toggle_focus",
     "exit",
 )
 
@@ -88,4 +89,10 @@ def parse(line: str) -> dict:
         if value not in (1, 2, 3):
             raise CommandError("bad_command", "value 只能是 1 / 2 / 3")
         cmd["value"] = value
+    elif ctype == "toggle_focus":
+        kind = msg.get("target_kind")
+        if kind not in ("enemy", "obstacle"):
+            raise CommandError("bad_command", "target_kind 必须是 enemy 或 obstacle")
+        cmd["target_kind"] = kind
+        cmd["target_id"] = _int(msg, "target_id", 1)
     return cmd
