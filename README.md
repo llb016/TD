@@ -1,5 +1,9 @@
 # Qt 塔防大作业
 
+![UI](https://img.shields.io/badge/UI-Qt%206%20%2F%20C%2B%2B17%20%2F%20CMake-41CD52) ![Engine](https://img.shields.io/badge/Engine-Python%203.10%2B-3776AB) ![Tests](https://img.shields.io/badge/Tests-202%20passing-brightgreen)
+
+> **界面使用 Qt 6 Widgets（C++17，CMake 工程 `ui/CarrotTD`）**，对局逻辑为 Python 标准库引擎，两边通过 JSON 行协议经 `QProcess` 通信。
+
 桌面塔防游戏：Qt 做界面，Python 做游戏逻辑，中间由桥接层按行传 JSON 把两边连起来。
 
 最小闭环是 **1 张地图、2 种塔、2 种敌人、3 波**，之后靠改配置加内容，不改代码；现已扩到 **2 关、3 种塔（箭塔 / 冰塔 / 南瓜炮）、3 种敌人、每关 6 波**。
