@@ -404,6 +404,7 @@ QDialog* createExitDialog(QWidget* parent) {
     return dialog;
 }
 
+#if defined(CARROTTD_HAVE_MULTIMEDIA)
 GameAudio::GameAudio(bool playbackEnabled) : enabled(playbackEnabled) {
     if (!enabled) return;
     music.setSource(QUrl("qrc:/audio/garden-theme.wav"));
@@ -412,6 +413,8 @@ GameAudio::GameAudio(bool playbackEnabled) : enabled(playbackEnabled) {
     build.setSource(QUrl("qrc:/audio/build.wav"));
     wave.setSource(QUrl("qrc:/audio/wave.wav"));
 }
+
+GameAudio::~GameAudio() = default;
 
 void GameAudio::setVolumes(int musicVolume, int effectsVolume) {
     if (!enabled) return;
@@ -431,3 +434,110 @@ void GameAudio::play(GameSound sound) {
     case GameSound::Wave: wave.play(); break;
     }
 }
+#else
+// 未链接 Qt Multimedia（例如 Qt 6.5 的 MinGW 套件没装该模块）时的后备：
+// Windows 上走系统自带的 MCI 播放 qrc 里的 WAV，其它平台静音。
+#if defined(Q_OS_WIN)
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <windows.h>
+#include <mmsystem.h>
+
+namespace {
+const char* const kMusicAlias = "carrottd_music";
+const char* const kSelectAlias = "carrottd_select";
+const char* const kBuildAlias = "carrottd_build";
+const char* const kWaveAlias = "carrottd_wave";
+
+bool mciCommand(const QString& command) {
+    return mciSendStringW(reinterpret_cast<LPCWSTR>(command.utf16()), nullptr, 0, nullptr) == 0;
+}
+
+QString materializeAudio(const QString& name) {
+    const QString dir = QDir(QDir::tempPath()).filePath(QStringLiteral("CarrotTD-audio"));
+    QDir().mkpath(dir);
+    const QString target = QDir(dir).filePath(name);
+    const QString source = QStringLiteral(":/audio/") + name;
+    if (!QFile::exists(source)) return {};
+    const QFileInfo info(target);
+    if (!info.exists() || info.size() != QFileInfo(source).size()) {
+        QFile::remove(target);
+        if (!QFile::copy(source, target)) return {};
+    }
+    return QDir::toNativeSeparators(target);
+}
+
+bool openAudioAlias(const char* alias, const QString& file) {
+    const QString path = materializeAudio(file);
+    if (path.isEmpty()) return false;
+    return mciCommand(QStringLiteral("open \"%1\" type waveaudio alias %2").arg(path, QString::fromLatin1(alias)));
+}
+
+void closeAudio(const char* alias) {
+    mciCommand(QStringLiteral("stop %1").arg(QString::fromLatin1(alias)));
+    mciCommand(QStringLiteral("close %1").arg(QString::fromLatin1(alias)));
+}
+
+void setAliasVolume(const char* alias, int volume) {
+    mciCommand(QStringLiteral("setaudio %1 volume to %2").arg(QString::fromLatin1(alias)).arg(volume * 10));
+}
+}  // namespace
+#endif
+
+GameAudio::GameAudio(bool playbackEnabled) : enabled(playbackEnabled) {
+#if defined(Q_OS_WIN)
+    if (!enabled) return;
+    openAudioAlias(kMusicAlias, QStringLiteral("garden-theme.wav"));
+    openAudioAlias(kSelectAlias, QStringLiteral("select.wav"));
+    openAudioAlias(kBuildAlias, QStringLiteral("build.wav"));
+    openAudioAlias(kWaveAlias, QStringLiteral("wave.wav"));
+#endif
+}
+
+GameAudio::~GameAudio() {
+#if defined(Q_OS_WIN)
+    if (!enabled) return;
+    closeAudio(kMusicAlias);
+    closeAudio(kSelectAlias);
+    closeAudio(kBuildAlias);
+    closeAudio(kWaveAlias);
+#endif
+}
+
+void GameAudio::setVolumes(int musicVolume, int effectsVolume) {
+    if (!enabled) return;
+    this->musicVolume = musicVolume;
+    this->effectsVolume = effectsVolume;
+#if defined(Q_OS_WIN)
+    setAliasVolume(kMusicAlias, musicVolume);
+    setAliasVolume(kSelectAlias, effectsVolume);
+    setAliasVolume(kBuildAlias, effectsVolume);
+    setAliasVolume(kWaveAlias, effectsVolume);
+    if (musicVolume == 0) {
+        mciCommand(QStringLiteral("stop %1").arg(QString::fromLatin1(kMusicAlias)));
+        musicPlaying = false;
+    } else if (!musicPlaying) {
+        mciCommand(QStringLiteral("seek %1 to start").arg(QString::fromLatin1(kMusicAlias)));
+        musicPlaying = mciCommand(QStringLiteral("play %1 repeat").arg(QString::fromLatin1(kMusicAlias)));
+    }
+#endif
+}
+
+void GameAudio::play(GameSound sound) {
+    if (!enabled || effectsVolume == 0) return;
+#if defined(Q_OS_WIN)
+    const char* alias = kWaveAlias;
+    switch (sound) {
+    case GameSound::Select: alias = kSelectAlias; break;
+    case GameSound::Build: alias = kBuildAlias; break;
+    case GameSound::Wave: alias = kWaveAlias; break;
+    }
+    mciCommand(QStringLiteral("stop %1").arg(QString::fromLatin1(alias)));
+    mciCommand(QStringLiteral("seek %1 to start").arg(QString::fromLatin1(alias)));
+    mciCommand(QStringLiteral("play %1").arg(QString::fromLatin1(alias)));
+#else
+    Q_UNUSED(sound);
+#endif
+}
+#endif

@@ -28,6 +28,6 @@ Python 3.10.11、Qt 6.10.2、Qt Creator 20.0.1、MinGW 13.1，CMake 工程使用
 
 ## 构建与检查
 
-使用 Qt Creator 打开 CMakeLists.txt，选择安装有 Qt Multimedia 的 Qt 6 Desktop MinGW 套件并构建。CTest 注册三项冒烟：`carrot_smoke`（`--smoke`，本地界面、弹窗和快捷键）、`carrot_contract`（`--contract-smoke`，模拟进程、建塔拒绝、状态、结算、复用进程重开与关窗，需清空 CARROTTD_ENGINE_ROOT）、`carrot_focus`（`--focus-smoke`，真实引擎点击集火锁定与取消，需 CARROTTD_ENGINE_ROOT 指向仓库根）。关卡 2 传送阵另可带 CARROTTD_ENGINE_ROOT 手动运行 `--portal-smoke`。
+使用 Qt Creator 打开 CMakeLists.txt，选择 Qt 6 Desktop MinGW 套件（如 Qt 6.11.2 或 6.5.3）并构建。套件带 Qt Multimedia 时用 `QSoundEffect` 播放音乐与音效；没装该模块时（例如只装了基础组件的 Qt 6.5 MinGW 套件）自动退回 Windows 自带的 MCI 播放，功能与画面不受影响。CTest 注册三项冒烟：`carrot_smoke`（`--smoke`，本地界面、弹窗和快捷键）、`carrot_contract`（`--contract-smoke`，模拟进程、建塔拒绝、状态、结算、复用进程重开与关窗，需清空 CARROTTD_ENGINE_ROOT）、`carrot_focus`（`--focus-smoke`，真实引擎点击集火锁定与取消，需 CARROTTD_ENGINE_ROOT 指向仓库根）。关卡 2 传送阵另可带 CARROTTD_ENGINE_ROOT 手动运行 `--portal-smoke`。
 
 联调脚本优先启动 play 中的交付版，也可识别项目内 build* 目录及其 Debug、Release、RelWithDebInfo 子目录的构建结果。Qt Creator 使用外部构建目录时，可将 CARROTTD_EXE 指向实际生成的 CarrotTD.exe。真实模式会向上寻找含 engine/main.py 的团队仓库根目录，CARROTTD_ENGINE_ROOT 可显式指定其他位置。

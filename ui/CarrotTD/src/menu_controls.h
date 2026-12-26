@@ -1,8 +1,11 @@
 #pragma once
 
 #include <QPushButton>
-#include <QSoundEffect>
 #include <functional>
+
+#if defined(CARROTTD_HAVE_MULTIMEDIA)
+#include <QSoundEffect>
+#endif
 
 class QDialog;
 
@@ -37,13 +40,20 @@ enum class GameSound { Select, Build, Wave };
 class GameAudio {
 public:
     explicit GameAudio(bool playbackEnabled);
+    ~GameAudio();
     void setVolumes(int music, int effects);
     void play(GameSound sound);
 
 private:
     bool enabled;
+#if defined(CARROTTD_HAVE_MULTIMEDIA)
     QSoundEffect music;
     QSoundEffect select;
     QSoundEffect build;
     QSoundEffect wave;
+#else
+    int musicVolume = 0;
+    int effectsVolume = 0;
+    bool musicPlaying = false;
+#endif
 };
