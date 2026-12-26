@@ -6,6 +6,7 @@
 - 双击“联调-模拟引擎.cmd”，选择林间小道后，Qt 自动启动随程序提供的 Python 模拟服务。
 - 双击“联调-真实引擎.cmd”，然后选择「林间小道」或「春芽秘径」。新版真实引擎支持春芽秘径的两对传送阵。脚本会向上查找本仓库的 engine/main.py。其他机器可将 CARROTTD_ENGINE_ROOT 指向含 engine 文件夹的目录。
 - Qt Creator 的运行参数设为 --contract 即可进入联调模式。在运行环境中指定 CARROTTD_ENGINE_ROOT 可接真实引擎，留空使用模拟服务。
+- 桌面分发包：若可执行文件同目录（或其上级）存在 `source/engine/main.py`，启动时自动把该目录设为 `CARROTTD_ENGINE_ROOT` 并进入真实引擎联调模式，双击即可游玩；`--contract-smoke` 仍强制走模拟服务。
 
 ## 本机环境
 

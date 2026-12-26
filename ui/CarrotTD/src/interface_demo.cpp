@@ -1803,10 +1803,24 @@ int main(int argc,char** argv) {
     QFontDatabase::addApplicationFont(fonts+"msyhbd.ttc");
 #endif
     const bool portalSmoke=app.arguments().contains("--portal-smoke");
-    const bool contract = portalSmoke || app.arguments().contains("--contract")
-        || app.arguments().contains("--contract-smoke")
-        || app.arguments().contains("--focus-smoke");
-    const auto engineRoot=qEnvironmentVariable("CARROTTD_ENGINE_ROOT");
+    const bool forceMock=app.arguments().contains("--contract-smoke");
+    QString engineRoot=qEnvironmentVariable("CARROTTD_ENGINE_ROOT");
+    bool autoContract=false;
+    if(engineRoot.isEmpty() && !forceMock){
+        // 桌面分发包：exe 同目录（或其上级）带 source/ 时自动进入真实引擎联调模式
+        const QDir exeDir(QCoreApplication::applicationDirPath());
+        for(const QString& rel:{QStringLiteral("source"),QStringLiteral("."),QStringLiteral("../source")}){
+            const QDir candidate(exeDir.filePath(rel));
+            if(QFileInfo::exists(candidate.filePath("engine/main.py"))){
+                engineRoot=candidate.absolutePath();
+                qputenv("CARROTTD_ENGINE_ROOT",engineRoot.toUtf8());
+                autoContract=true;
+                break;
+            }
+        }
+    }
+    const bool contract = autoContract || portalSmoke || app.arguments().contains("--contract")
+        || forceMock || app.arguments().contains("--focus-smoke");
     const bool portalAvailable=contract && !engineRoot.isEmpty()
         && QFileInfo(QDir(engineRoot).filePath("engine/core/portal_path.py")).isFile();
     const bool usePreferences = !app.arguments().contains("--smoke")
