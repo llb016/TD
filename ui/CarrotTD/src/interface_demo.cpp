@@ -64,6 +64,7 @@ public:
     Frame frame;
     std::optional<QPoint> selected;
     std::function<void(QPoint)> cellClicked;
+    std::function<void(QString,int)> focusClicked;
     std::function<void()> cancelClicked;
     std::function<void()> pivotClicked;
     std::function<void()> rotationFinished;
@@ -129,6 +130,25 @@ protected:
             event->accept();
             return;
         }
+        if(focusClicked && !rotating()) {
+            // Click priority: obstacle first (static), then nearest enemy within hit radius.
+            const auto pos=event->scenePos();
+            for(const auto& obstacle:frame.obstacles) {
+                const auto bounds=obstacle.bounds();
+                const auto center=screenPosition(QPointF(bounds.topLeft())+QPointF((bounds.width()-1)*.5,(bounds.height()-1)*.5));
+                const qreal halfW=bounds.width()*58/2.-5,halfH=bounds.height()*58/2.-5;
+                if(QRectF(center.x()-halfW,center.y()-halfH,halfW*2,halfH*2).contains(pos)) {
+                    if(!obstacle.id.isEmpty()){focusClicked("obstacle",obstacle.id.toInt());event->accept();return;}
+                }
+            }
+            int nearestId=0;double nearestDistance=20.;
+            for(const auto& enemy:frame.enemies) {
+                const double distance=QLineF(pos,entityPosition(enemy.position)).length();
+                const int id=enemy.id.toInt();
+                if(id>0 && distance<nearestDistance){nearestDistance=distance;nearestId=id;}
+            }
+            if(nearestId>0){focusClicked("enemy",nearestId);event->accept();return;}
+        }
         const auto grid=gridTransform(map).inverted().map(event->scenePos());
         QPoint cell(qFloor(grid.x()+.5),qFloor(grid.y()+.5));
         if(cell.x()>=0 && cell.y()>=0 && cell.x()<map.columns && cell.y()<map.rows && cellClicked)
@@ -163,9 +183,10 @@ protected:
             p.drawRect(QRectF(center.x()-26,center.y()-26,52,52));
         }
         for(const auto& o:frame.obstacles) {
-            const auto center=screenPosition(QPointF(o.cell)+QPointF((o.size-1)*.5,(o.size-1)*.5));
-            const qreal half=o.size*58/2.-5;
-            const QRectF bounds(center.x()-half,center.y()-half,half*2,half*2);
+            const auto span=o.bounds();
+            const auto center=screenPosition(QPointF(span.topLeft())+QPointF((span.width()-1)*.5,(span.height()-1)*.5));
+            const qreal halfW=span.width()*58/2.-5,halfH=span.height()*58/2.-5;
+            const QRectF bounds(center.x()-halfW,center.y()-halfH,halfW*2,halfH*2);
             QString marker;
             switch(o.kind) {
             case ObstacleKind::SmallRock:
@@ -282,6 +303,30 @@ protected:
             p.setPen(QPen(QColor("#2563a8"),2,Qt::DashLine));
             p.setBrush(Qt::NoBrush);
             p.drawEllipse(pivot,29,29);
+        }
+        if(frame.focus) {
+            const auto& focus=*frame.focus;
+            p.setPen(QPen(QColor("#d92d20"),3,Qt::DashLine));
+            p.setBrush(Qt::NoBrush);
+            if(focus.kind=="enemy") {
+                for(const auto& enemy:frame.enemies)
+                    if(enemy.id==QString::number(focus.id)) {
+                        const auto center=entityPosition(enemy.position);
+                        p.drawEllipse(center,20,20);
+                        p.setPen(QColor("#d92d20"));
+                        p.drawText(QRectF(center+QPointF(-30,-36),QSizeF(60,16)),Qt::AlignCenter,QStringLiteral("集火"));
+                        break;
+                    }
+            } else if(focus.kind=="obstacle") {
+                for(const auto& obstacle:frame.obstacles)
+                    if(obstacle.id==QString::number(focus.id)) {
+                        const auto span=obstacle.bounds();
+                        const auto center=screenPosition(QPointF(span.topLeft())+QPointF((span.width()-1)*.5,(span.height()-1)*.5));
+                        const qreal halfW=span.width()*58/2.-3,halfH=span.height()*58/2.-3;
+                        p.drawRect(QRectF(center.x()-halfW,center.y()-halfH,halfW*2,halfH*2));
+                        break;
+                    }
+            }
         }
     }
 private:
@@ -664,7 +709,7 @@ public:
     CommandHandler onCommand;
     QStackedWidget* pages=new QStackedWidget;
     MapScene* scene=new MapScene;
-    QPushButton *playButton,*startButton,*nextButton,*pauseButton,*speedButton,*upgradeButton,*sellButton;
+    QPushButton *playButton,*startButton,*nextButton,*pauseButton,*speedButton,*upgradeButton,*sellButton,*focusCancelButton;
     QPushButton *platformMapButton,*cubeMapButton;
     QPushButton* portalLevelButton=nullptr;
     QPushButton *restartButton,*demoWinButton,*demoLoseButton,*demoExitButton;
@@ -781,6 +826,10 @@ public:
         actionPanel->setFixedWidth(194);
         sidebar=new QVBoxLayout(actionPanel);        selection=new QLabel(QStringLiteral("点击地图上的空地或炮台"));
         selection->setWordWrap(true);sidebar->addWidget(selection);
+        focusCancelButton=addButton(sidebar,QStringLiteral("取消集火"),[this]{
+            if(latest.focus){Command c{Action::FocusFire};c.targetKind=latest.focus->kind;c.targetId=latest.focus->id;send(c);}
+        });
+        focusCancelButton->hide();
         towerList=new QVBoxLayout;sidebar->addLayout(towerList);
         upgradeButton=addButton(sidebar,QStringLiteral("升级"),[this]{request(Action::Upgrade);});
         sellButton=addButton(sidebar,QStringLiteral("铲除 / 出售"),[this]{request(Action::Sell);});
@@ -828,6 +877,13 @@ public:
             });
         }
         scene->cellClicked=[this](QPoint cell){scene->selected=cell;refreshSelection();scene->update();};
+        scene->focusClicked=[this](const QString& kind,int id){
+            Command c{Action::FocusFire};c.targetKind=kind;c.targetId=id;
+            const bool cancel=latest.focus && latest.focus->matches(kind,id);
+            send(c);
+            receiveEvent({EventKind::Notice,cancel?QStringLiteral("已取消集火")
+                :QStringLiteral("已集火 %1 #%2，再次点击可取消").arg(kind=="enemy"?QStringLiteral("怪物"):QStringLiteral("障碍")).arg(id)});
+        };
         scene->cancelClicked=[this]{clearSelection();};
         scene->pivotClicked=[this]{
             if(canEdit() && scene->map.platforms
@@ -960,7 +1016,7 @@ private:
         if(!scene->selected || !scene->map.canBuild(*scene->selected,latest.platformsFlipped)
            || selectedTower())return false;
         for(const auto& obstacle:latest.obstacles)
-            if(QRect(obstacle.cell,QSize(obstacle.size,obstacle.size)).contains(*scene->selected))return false;
+            if(obstacle.bounds().contains(*scene->selected))return false;
         return true;
     }
     bool canEdit() const {
@@ -999,8 +1055,20 @@ private:
         for(auto button:towerButtons)button->setVisible(!tower);
         upgradeButton->setVisible(tower!=nullptr);
         sellButton->setVisible(tower!=nullptr);
+        focusCancelButton->setVisible(latest.focus.has_value() && gameActive());
+        focusCancelButton->setEnabled(active && latest.focus.has_value());
+        if(latest.focus)focusCancelButton->setText(QStringLiteral("取消集火 · %1 #%2")
+            .arg(latest.focus->kind=="enemy"?QStringLiteral("怪物"):QStringLiteral("障碍")).arg(latest.focus->id));
         dismissButton->setText(tower?"退出":"返回");
-        if(!scene->selected || !gameActive()){actionPanel->hide();return;}
+        if(!scene->selected || !gameActive()){
+            if(latest.focus && gameActive()) {
+                for(auto button:towerButtons)button->hide();
+                dismissButton->hide();
+                actionPanel->adjustSize();
+                actionPanel->move(12,12);actionPanel->show();actionPanel->raise();
+            } else actionPanel->hide();
+            return;
+        }
         actionPanel->adjustSize();
         auto anchor=mapView->mapFromScene(scene->screenPosition(*scene->selected));
         auto viewport=mapView->viewport();
@@ -1736,12 +1804,14 @@ int main(int argc,char** argv) {
 #endif
     const bool portalSmoke=app.arguments().contains("--portal-smoke");
     const bool contract = portalSmoke || app.arguments().contains("--contract")
-        || app.arguments().contains("--contract-smoke");
+        || app.arguments().contains("--contract-smoke")
+        || app.arguments().contains("--focus-smoke");
     const auto engineRoot=qEnvironmentVariable("CARROTTD_ENGINE_ROOT");
     const bool portalAvailable=contract && !engineRoot.isEmpty()
         && QFileInfo(QDir(engineRoot).filePath("engine/core/portal_path.py")).isFile();
     const bool usePreferences = !app.arguments().contains("--smoke")
         && !portalSmoke && !app.arguments().contains("--contract-smoke")
+        && !app.arguments().contains("--focus-smoke")
         && !app.arguments().contains("--snapshots");
     InterfaceWindow ui(contract,usePreferences,portalAvailable);
     if(contract){ContractSession session(ui,engineRoot);ui.show();
@@ -1773,6 +1843,36 @@ int main(int argc,char** argv) {
             if(!waitFor(bothPortalsCrossed,9000))return 36;
             ui.close();
             return waitFor([&]{return !ui.isVisible();},5000)?0:37;
+        }
+        if(app.arguments().contains("--focus-smoke")){
+            if(engineRoot.isEmpty() || !QFileInfo(QDir(engineRoot).filePath("engine/core/focus_fire.py")).isFile())return 40;
+            ui.playButton->click();ui.startButton->click();
+            auto awaitFrame=[&](auto predicate,int timeoutMs){
+                QElapsedTimer elapsed;elapsed.start();
+                while(!predicate() && elapsed.elapsed()<timeoutMs)waitForEvents(20);
+                return predicate();
+            };
+            if(!awaitFrame([&]{return ui.gameActive() && ui.scene->frame.gold==150;},6000))return 41;
+            if(!awaitFrame([&]{return !ui.scene->frame.enemies.isEmpty()
+                && ui.scene->frame.enemies.first().id.toInt()>0;},12000))return 42;
+            const int enemyId=ui.scene->frame.enemies.first().id.toInt();
+            const auto clickFirstEnemy=[&]{
+                QGraphicsSceneMouseEvent event(QEvent::GraphicsSceneMousePress);
+                event.setButton(Qt::LeftButton);event.setButtons(Qt::LeftButton);
+                event.setScenePos(ui.scene->entityPosition(ui.scene->frame.enemies.first().position));
+                QApplication::sendEvent(ui.scene,&event);
+            };
+            clickFirstEnemy();
+            if(!awaitFrame([&]{return ui.scene->frame.focus
+                && ui.scene->frame.focus->matches("enemy",enemyId);},5000))return 43;
+            if(ui.focusCancelButton->isHidden())return 44;
+            ui.focusCancelButton->click();
+            if(!awaitFrame([&]{return !ui.scene->frame.focus.has_value();},5000))return 45;
+            Command c{Action::FocusFire};c.targetKind="enemy";c.targetId=enemyId;ui.onCommand(c);
+            if(!awaitFrame([&]{return ui.scene->frame.focus
+                && ui.scene->frame.focus->matches("enemy",enemyId);},5000))return 46;
+            ui.close();
+            return awaitFrame([&]{return !ui.isVisible();},5000)?0:47;
         }
         if(app.arguments().contains("--contract-smoke")){
             ui.playButton->click();ui.startButton->click();

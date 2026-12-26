@@ -22,4 +22,12 @@ add_custom_command(TARGET CarrotTD POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_i
 if(BUILD_TESTING)
     add_test(NAME carrot_contract COMMAND CarrotTD --contract-smoke)
     set_tests_properties(carrot_contract PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    if(DEFINED ENV{CARROTTD_ENGINE_ROOT})
+        set(CARROTTD_TEST_ENGINE_ROOT "$ENV{CARROTTD_ENGINE_ROOT}")
+    else()
+        set(CARROTTD_TEST_ENGINE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+    endif()
+    add_test(NAME carrot_focus COMMAND CarrotTD --focus-smoke)
+    set_tests_properties(carrot_focus PROPERTIES ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;CARROTTD_ENGINE_ROOT=${CARROTTD_TEST_ENGINE_ROOT}")
 endif()

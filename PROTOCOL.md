@@ -165,7 +165,7 @@
 
 ### 问题 2：`terminate()` 后仍未退出，等待多久 `kill()`？
 
-**1 秒。** 完整退出流程：发 `exit` → 等 `BYE` 与正常退出（上限 1.5 秒）→ 超时执行 `terminate()` → 再等 **1 秒** → 仍未退出则 `kill()`。Qt 侧 `contract_session.h` 当前在 1.5 秒总超时后直接 `kill()`，与「1 秒兜底」语义兼容，后续可统一为 `terminate()` + 1 秒。
+**1 秒。** 完整退出流程：发 `exit` → 等 `BYE` 与正常退出（上限 1.5 秒）→ 超时执行 `terminate()` → 再等 **1 秒** → 仍未退出则 `kill()`。Python 桥接层与 Qt 侧 `contract_session.h` 均已按此流程实现。
 
 ---
 

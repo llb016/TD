@@ -105,12 +105,22 @@ python -m engine.main --headless --level 1 --seed 0 --max-ticks 20000
 | L1 地图几何、实体、战斗结算、点击集火 | 完成 |
 | L2 波次调度、30Hz 主循环、金币/生命结算、胜负判定 | 完成 |
 | 关卡 2「春芽秘径」双传送阵与双刷怪路线 | 完成 |
-| Qt 界面与搭桥层（PROTOCOL v1、QProcess 参考实现、Python 桥接会话） | 完成 |
+| Qt 界面与搭桥层（PROTOCOL v1、QProcess 会话、点击集火、Python 桥接会话） | 完成 |
 | 全部测试 | **181 项全绿**（`python -B -m unittest discover -s tests`） |
-| 契约签字冻结 | 待三组确认（`CONTRACT.md` §1/§8/§9/§10 与 `TEAM_INTERFACE.md` U1/B3/B6） |
-| CI workflow | 尚未配置 |
+| 契约签字冻结 | 三组已确认，文档勾选待同步（`CONTRACT.md` §1/§8/§9/§10 与 `TEAM_INTERFACE.md` U1/B3/B6） |
+| CI workflow | 已配置（`.github/workflows/ci.yml`：Python 3.10/3.13 引擎与桥接 + Qt 三项冒烟） |
 
 关卡回归：`python -B -m engine.tools.headless_run --regression`（不建塔判负、两座箭塔判胜）。
+
+Qt 界面冒烟（需 Qt 6 与 CMake，先构建再 `ctest`）：
+
+```bash
+cmake -S ui/CarrotTD -B build/qt -DCMAKE_BUILD_TYPE=Release
+cmake --build build/qt --parallel 4
+ctest --test-dir build/qt --output-on-failure
+```
+
+三项为 `carrot_smoke`（本地演示）、`carrot_contract`（模拟引擎）、`carrot_focus`（真实引擎点击集火）；关卡 2 传送阵另可带 `CARROTTD_ENGINE_ROOT` 手动运行 `--portal-smoke`。
 
 ---
 
@@ -118,7 +128,7 @@ python -m engine.main --headless --level 1 --seed 0 --max-ticks 20000
 
 1. **先定协议再写码**：接口没冻结前不写依赖对方的代码。
 2. **每天合并一次**：在各自分支开发，当天合并到 `main`，冲突当天解决。
-3. **合并前必须跑测试**：`python -B -m unittest discover -s tests` 全绿；当前仓库尚未配置 CI，需人工确认。
+3. **合并前必须跑测试**：`python -B -m unittest discover -s tests` 全绿；push 与 PR 会自动触发 [CI](./.github/workflows/ci.yml) 复验 Python 引擎/桥接与 Qt 界面冒烟。
 4. **数值进配置**：塔、敌人、波次的数值只放 `engine/config/*.json`，加内容不改代码。
 5. **契约变更走流程**：改 `engine/CONTRACT.md` 必须同时改 `tests/test_contract.py`，并经另一人 review。
 6. **图片先不用管**：第一版用色块和简单图形，跑通了再考虑美术。

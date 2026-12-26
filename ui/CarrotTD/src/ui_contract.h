@@ -10,13 +10,15 @@
 
 // UI-facing data only. JSON names and transport belong to the bridge team.
 namespace UiData {
-enum class Action { Start, Build, Upgrade, Sell, NextWave, Speed, Pause, Resume, Quit, RotatePlatforms };
+enum class Action { Start, Build, Upgrade, Sell, NextWave, Speed, Pause, Resume, Quit, RotatePlatforms, FocusFire };
 struct Command {
     Action action;
     int level=1;
     QString towerType;
     QPoint cell;
     QString towerId;
+    QString targetKind;
+    int targetId=0;
     int wave=1;
     double speed=1;
 };
@@ -77,6 +79,14 @@ struct Obstacle {
     QPoint cell;
     ObstacleKind kind=ObstacleKind::SmallRock;
     int size=1, health=100, maxHealth=100;
+    QSize span;
+    QString id;
+    QRect bounds() const {return QRect(cell,span.isEmpty()?QSize(size,size):span);}
+};
+struct FocusTarget {
+    QString kind;
+    int id=0;
+    bool matches(const QString& k,int entityId) const {return kind==k && id==entityId;}
 };
 struct Frame {
     bool continuousCoordinates=false;
@@ -87,6 +97,7 @@ struct Frame {
     QVector<Enemy> enemies;
     QVector<Bullet> bullets;
     QVector<Obstacle> obstacles;
+    std::optional<FocusTarget> focus;
     QVector<bool> gatesOpen;
     bool platformsFlipped=false;
     int cubeStep=0;

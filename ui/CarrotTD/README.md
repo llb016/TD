@@ -17,6 +17,8 @@ Python 3.10.11、Qt 6.10.2、Qt Creator 20.0.1、MinGW 13.1，CMake 工程使用
 
 联调模式将玩家选择发给引擎，由引擎裁决建造、升级和出售。HUD 读取 state，结算读取 result。结算后再次 start 复用进程，发送前清空实体、选中格、配置与显示缓存。
 
+点击怪物或障碍可发送 `toggle_focus`（`target_kind` / `target_id`），state 中的 `focus` 与 `obstacles` 会回显锁定状态并在场景里高亮；再次点击同一目标或点「取消集火」解锁。退出流程按 PROTOCOL v1：发 `exit` → 等 `BYE`（1.5 秒）→ `terminate()` → 1 秒 → `kill()`。
+
 ## 问题定位与团队安排
 
 每次连接的原始 stdout 字节保存在 play/logs/会话编号/received.jsonl。真实引擎同时接收 --log 参数，在同一目录写 engine.log。按报文中的 tick 比对，同一 tick 可以有多条事件。握手或首帧前的问题应按报文顺序定位。用 Qt Creator 或构建目录的程序运行时，logs 位于可执行文件旁。
@@ -25,6 +27,6 @@ Python 3.10.11、Qt 6.10.2、Qt Creator 20.0.1、MinGW 13.1，CMake 工程使用
 
 ## 构建与检查
 
-使用 Qt Creator 打开 CMakeLists.txt，选择安装有 Qt Multimedia 的 Qt 6 Desktop MinGW 套件并构建。CarrotTD --smoke 检查本地界面、弹窗和快捷键，CarrotTD --contract-smoke 检查模拟进程、建塔拒绝、状态、结算、复用进程重开与关窗。运行模拟检查时清空 CARROTTD_ENGINE_ROOT。
+使用 Qt Creator 打开 CMakeLists.txt，选择安装有 Qt Multimedia 的 Qt 6 Desktop MinGW 套件并构建。CTest 注册三项冒烟：`carrot_smoke`（`--smoke`，本地界面、弹窗和快捷键）、`carrot_contract`（`--contract-smoke`，模拟进程、建塔拒绝、状态、结算、复用进程重开与关窗，需清空 CARROTTD_ENGINE_ROOT）、`carrot_focus`（`--focus-smoke`，真实引擎点击集火锁定与取消，需 CARROTTD_ENGINE_ROOT 指向仓库根）。关卡 2 传送阵另可带 CARROTTD_ENGINE_ROOT 手动运行 `--portal-smoke`。
 
 联调脚本优先启动 play 中的交付版，也可识别项目内 build* 目录及其 Debug、Release、RelWithDebInfo 子目录的构建结果。Qt Creator 使用外部构建目录时，可将 CARROTTD_EXE 指向实际生成的 CarrotTD.exe。真实模式会向上寻找含 engine/main.py 的团队仓库根目录，CARROTTD_ENGINE_ROOT 可显式指定其他位置。

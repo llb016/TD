@@ -19,7 +19,7 @@ class ContractSession : public QObject {
     QString engineRoot;
     QFile rawLog;
     QString logFolder;
-    bool closingWindow=false,receivedBye=false,closeTimedOut=false;
+    bool closingWindow=false,receivedBye=false,closeTimedOut=false,closeTerminated=false;
     void write(QJsonObject object) {
         process.write(QJsonDocument(object).toJson(QJsonDocument::Compact)+"\n");
     }
@@ -147,6 +147,20 @@ class ContractSession : public QObject {
                 auto a=v.toArray();f.enemies.append({QString::number(a.at(0).toInt()),a.at(1)=="runner"?MonsterKind::Runner:MonsterKind::Normal,point(a,2),a.at(4).toDouble(),a.at(5).toDouble(),a.at(1).toString()});
             }
             for(auto v:o["bullets"].toArray())f.bullets.append({point(v.toArray(),1)});
+            if(o.contains("focus")) {
+                const auto focus=o["focus"].toObject();
+                if(o["focus"].isObject() && focus["id"].toInt()>0)
+                    f.focus=FocusTarget{focus["kind"].toString(),focus["id"].toInt()};
+            }
+            for(auto v:o["obstacles"].toArray()) {
+                auto a=v.toObject();Obstacle obstacle;
+                obstacle.id=QString::number(a["id"].toInt());
+                auto cell=a["cell"].toArray(),size=a["size"].toArray();
+                if(cell.size()==2)obstacle.cell={cell[0].toInt(),cell[1].toInt()};
+                if(size.size()==2)obstacle.span={size[0].toInt(),size[1].toInt()};
+                obstacle.health=a["hp"].toDouble();obstacle.maxHealth=a["max_hp"].toDouble();
+                f.obstacles.append(obstacle);
+            }
             ui.receiveFrame(f);
             if(phase==FramePending){deadline.stop();ui.gameStarted();ui.notice->setText("点击空地建塔，或开始下一波。");phase=Playing;}
         } else if(phase==Playing && type=="result"){
@@ -193,7 +207,7 @@ class ContractSession : public QObject {
             process.start("python",args);deadline.start(2000);return;
         }
         if(c.action==Action::Quit){
-            if(process.state()!=QProcess::NotRunning){phase=Closing;receivedBye=false;closeTimedOut=false;write({{"type","exit"}});deadline.start(1500);}
+            if(process.state()!=QProcess::NotRunning){phase=Closing;receivedBye=false;closeTimedOut=false;closeTerminated=false;write({{"type","exit"}});deadline.start(1500);}
             return;
         }
         if(phase!=Playing)return;
@@ -204,6 +218,7 @@ class ContractSession : public QObject {
         case Action::NextWave:o={{"type","next_wave"},{"wave_index",c.wave}};break;
         case Action::Speed:o={{"type","set_speed"},{"value",int(c.speed)}};break;
         case Action::Pause:case Action::Resume:o={{"type",c.action==Action::Pause?"pause":"resume"}};break;
+        case Action::FocusFire:o={{"type","toggle_focus"},{"target_kind",c.targetKind},{"target_id",c.targetId}};break;
         default:return;
         }
         write(o);
@@ -214,7 +229,12 @@ public:
         ui.closePending=[this]{closingWindow=process.state()!=QProcess::NotRunning;return closingWindow;};
         process.setProcessChannelMode(QProcess::SeparateChannels);
         deadline.setSingleShot(true);
-        connect(&deadline,&QTimer::timeout,this,[this]{if(phase==Closing){closeTimedOut=true;process.kill();}else fail("等待引擎响应超时");});
+        connect(&deadline,&QTimer::timeout,this,[this]{
+            if(phase==Closing){
+                if(!closeTerminated){closeTerminated=true;process.terminate();deadline.start(1000);}
+                else{closeTimedOut=true;process.kill();}
+            } else fail("等待引擎响应超时");
+        });
         connect(&process,&QProcess::started,this,[this]{write({{"type","HELLO"}});});
         connect(&process,&QProcess::readyReadStandardError,this,[this]{qWarning().noquote()<<process.readAllStandardError();});
         connect(&process,&QProcess::readyReadStandardOutput,this,[this]{
