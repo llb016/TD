@@ -8,3 +8,12 @@ venv/
 out.txt
 err.txt
 logs/
+
+# Qt Creator 本机设置与编译产物（不入库）
+*.user
+*.user.*
+CMakeLists.txt.user*
+CMakeUserPresets.json
+.qtc_clangd/
+.qtcreator/
+compile_commands.json
