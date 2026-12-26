@@ -16,13 +16,13 @@
     "type": "slow",
     "name": "冰塔",
     "icon": "tower_slow",
-    "cost": 80,
+    "cost": 60,
     "projectile_speed": 10,
-    "effect": { "kind": "slow", "factor": 0.6, "duration": 1.5 },
+    "effect": { "kind": "slow", "factor": 0.55, "duration": 1.8 },
     "levels": [
-      { "damage": 3, "range": 2.2, "interval": 1.2, "upgrade_cost": 60 },
-      { "damage": 5, "range": 2.6, "interval": 1.1, "upgrade_cost": 90 },
-      { "damage": 8, "range": 3.0, "interval": 1.0, "upgrade_cost": 0 }
+      { "damage": 4, "range": 2.4, "interval": 1.2, "upgrade_cost": 50 },
+      { "damage": 7, "range": 2.7, "interval": 1.1, "upgrade_cost": 80 },
+      { "damage": 11, "range": 3.0, "interval": 1.0, "upgrade_cost": 0 }
     ]
   }
 ]

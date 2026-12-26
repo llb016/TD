@@ -7,6 +7,12 @@
   },
   "path": [[0, 4], [6, 4], [6, 8], [12, 8], [12, 2], [15, 2]],
   "blocked": [],
+  "obstacles": [
+    {"cell": [4, 3], "kind": "rock", "hp": 50, "gold": 30},
+    {"cell": [2, 5], "kind": "fence", "hp": 60, "gold": 30},
+    {"cell": [8, 7], "kind": "tree", "hp": 90, "gold": 45},
+    {"cell": [13, 4], "kind": "well", "hp": 110, "gold": 55}
+  ],
   "levels": [
     {
       "id": 2,
@@ -17,6 +23,12 @@
       },
       "path": [[0, 1], [4, 1], [4, 4], [9, 4]],
       "blocked": [],
+      "obstacles": [
+        {"cell": [3, 2], "kind": "rock", "hp": 50, "gold": 30},
+        {"cell": [5, 7], "kind": "fence", "hp": 60, "gold": 30},
+        {"cell": [13, 3], "kind": "tree", "hp": 90, "gold": 45},
+        {"cell": [15, 5], "kind": "well", "hp": 110, "gold": 55}
+      ],
       "routes": [
         {
           "id": "upper",

@@ -180,6 +180,46 @@ def _validate_routes(raw, file: str, width: int, height: int, goal: list) -> lis
     return routes
 
 
+OBSTACLE_KINDS = ("rock", "tree", "fence", "well")
+
+
+def _pair(value, file: str, where: str) -> tuple[int, int]:
+    _list(value, file, where, 2)
+    if len(value) != 2:
+        raise ConfigError(file, where, "必须是 [x, y] 两个整数")
+    return _int(value[0], file, f"{where}[0]"), _int(value[1], file, f"{where}[1]")
+
+
+def _validate_obstacles(raw, file: str, width: int, height: int, taken: set) -> list:
+    """可破坏障碍（§4.1 obstacles）：不能压路、压禁建格或彼此重叠。"""
+    obstacles = []
+    for index, entry in enumerate(_list(raw, file, "obstacles")):
+        where = f"obstacles[{index}]"
+        cell = _pair(_need(entry, "cell", file, where), file, f"{where}.cell")
+        size = _pair(entry.get("size", [1, 1]), file, f"{where}.size")
+        if size[0] < 1 or size[1] < 1:
+            raise ConfigError(file, f"{where}.size", f"宽高必须 >= 1（当前 {list(size)}）")
+        if not (0 <= cell[0] and cell[0] + size[0] <= width
+                and 0 <= cell[1] and cell[1] + size[1] <= height):
+            raise ConfigError(file, f"{where}.cell",
+                              f"障碍 {list(cell)} 尺寸 {list(size)} 超出地图 {width}x{height}")
+        kind = _str(entry.get("kind", "rock"), file, f"{where}.kind")
+        if kind not in OBSTACLE_KINDS:
+            raise ConfigError(file, f"{where}.kind",
+                              f"{kind!r} 不在允许的类型中（可选：{list(OBSTACLE_KINDS)}）")
+        hp = _num(_need(entry, "hp", file, where), file, f"{where}.hp", 0, True)
+        gold = _int(entry.get("gold", 0), file, f"{where}.gold", 0)
+        for y in range(cell[1], cell[1] + size[1]):
+            for x in range(cell[0], cell[0] + size[0]):
+                if (x, y) in taken:
+                    raise ConfigError(file, f"{where}.cell",
+                                      f"({x}, {y}) 与道路或其它障碍重叠")
+                taken.add((x, y))
+        obstacles.append({"cell": [cell[0], cell[1]], "size": [size[0], size[1]],
+                          "kind": kind, "hp": hp, "gold": gold})
+    return obstacles
+
+
 def _validate_map(cfg: dict, file: str) -> dict:
     level_id = _int(_need(cfg, "id", file, "<root>"), file, "id", 1)
     name = _str(_need(cfg, "name", file, "<root>"), file, "name")
@@ -192,11 +232,7 @@ def _validate_map(cfg: dict, file: str) -> dict:
     blocked = []
     for index, point in enumerate(_list(blocked_raw, file, "blocked")):
         where = f"blocked[{index}]"
-        _list(point, file, where, 2)
-        if len(point) != 2:
-            raise ConfigError(file, where, "必须是 [x, y] 两个整数")
-        x = _int(point[0], file, f"{where}[0]")
-        y = _int(point[1], file, f"{where}[1]")
+        x, y = _pair(point, file, where)
         if not (0 <= x < width and 0 <= y < height):
             raise ConfigError(file, where, f"({x}, {y}) 越界，地图为 {width}x{height}")
         blocked.append([x, y])
@@ -208,10 +244,18 @@ def _validate_map(cfg: dict, file: str) -> dict:
         "path": path,
         "blocked": blocked,
     }
+    taken = {(x, y) for x, y in blocked}
     if "routes" in cfg:
         result["routes"] = _validate_routes(cfg["routes"], file, width, height, path[-1])
         if result["routes"][0]["legs"][0][0] != path[0]:
             raise ConfigError(file, "routes[0].legs[0]", "首条路线须与 path 使用相同起点")
+        for route in result["routes"]:
+            for leg in route["legs"]:
+                taken |= _rasterize(leg)
+    taken |= _rasterize(path)
+    result["obstacles"] = _validate_obstacles(
+        cfg.get("obstacles", []), file, width, height, taken
+    )
     return result
 
 
@@ -294,6 +338,8 @@ def _validate_waves(cfg: dict, file: str, enemy_types: set[str], route_ids: set[
     where = f"wave[level_id={level_id}]"
     start_gold = _int(_need(cfg, "start_gold", file, where), file, f"{where}.start_gold", 0)
     start_hp = _int(_need(cfg, "start_hp", file, where), file, f"{where}.start_hp", 1)
+    first_wave_delay = _num(cfg.get("first_wave_delay", 0), file,
+                            f"{where}.first_wave_delay", 0)
 
     waves_raw = _list(_need(cfg, "waves", file, where), file, f"{where}.waves", 1)
     waves = []
@@ -327,7 +373,8 @@ def _validate_waves(cfg: dict, file: str, enemy_types: set[str], route_ids: set[
                 groups[-1]["route"] = route_id
         waves.append({"groups": groups})
 
-    return {"level_id": level_id, "start_gold": start_gold, "start_hp": start_hp, "waves": waves}
+    return {"level_id": level_id, "start_gold": start_gold, "start_hp": start_hp,
+            "first_wave_delay": first_wave_delay, "waves": waves}
 
 
 def _no_duplicates(records: list[dict], file: str) -> None:

@@ -17,6 +17,7 @@ CONFIG_DIR = Path(__file__).resolve().parents[1] / "engine" / "config"
 class PortalRoutingTests(unittest.TestCase):
     def setUp(self):
         self.cfg = load(CONFIG_DIR, 2)
+        self.cfg["waves"]["first_wave_delay"] = 0  # 本组用例只测传送路线，不等首波准备
         self.world = World.create(2, self.cfg, 0)
 
     def test_jump_is_zero_distance_and_preserves_overshoot(self):
@@ -91,9 +92,16 @@ class PortalRoutingTests(unittest.TestCase):
         self.assertEqual(messages[-1]["enemies"], [])
 
     def test_portal_level_can_be_won_or_lost(self):
+        cfg = deepcopy(self.cfg)
+        cfg["map"]["obstacles"] = []
+        cfg["waves"]["start_hp"] = 2
+        cfg["waves"]["waves"] = [{"groups": [
+            {"enemy_type": "grunt", "route": "upper", "count": 2, "interval": 0.5, "delay": 0},
+            {"enemy_type": "grunt", "route": "lower", "count": 2, "interval": 0.5, "delay": 0},
+        ]}]
         for builds, expected in (((), "LOSE"), (((15, 3), (15, 5)), "WIN")):
             with self.subTest(expected=expected):
-                world = World.create(2, self.cfg, 0)
+                world = World.create(2, cfg, 0)
                 for cell in builds:
                     self.assertEqual(combat.place_tower(world, "arrow", cell), (True, ""))
                     world.gold -= 60
@@ -102,4 +110,4 @@ class PortalRoutingTests(unittest.TestCase):
                     world.events.clear()
                     if world.result:
                         break
-                self.assertEqual((world.result, world.wave_index), (expected, 3))
+                self.assertEqual((world.result, world.wave_index), (expected, 1))

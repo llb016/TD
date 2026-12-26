@@ -3,6 +3,7 @@
 > 适用范围：**仅逻辑组两人（L1 战斗线 / L2 驱动线）之间的接口与数据约定。**
 > 状态：**已冻结 v1.0（2026-12-26）** —— §1 / §8 / §9 / §10 全部逐条确认，之后**只加不改**。
 > 修改方式：改本文件 + 改 `tests/test_contract.py`，两人 review 后当次合并。
+> 增补 v1.1（2026-12-26，只加不改，旧界面可忽略）：§3.1 追加 `total_waves`、`obstacles[].kind/gold`；§3.2 追加 `obstacle_destroyed`；§4.1 追加 `obstacles`；§4.4 追加 `first_wave_delay`；K2 补充首波准备期。
 
 ---
 
@@ -18,7 +19,7 @@
 1. **`config/*.json` 的数值与关卡设计只由 L2 写**。L1 只读；需要调数值时在群里给「塔名 / 字段 / 建议值 / 理由」，由 L2 改并跑一次 headless 回归后回报结果。L1 可本地临时改副本做测试，**不许提交**。
 2. **`core/world.py` 只由 L2 增字段**。L1 需要新字段（如减速状态、冷却计时）时提给 L2，不自己改，避免两边同时动同一个容器。
 
-阶段验收：`python -m engine.main --headless --level 1` 跑完 3 波，打印 `WIN` / `LOSE` 与金币、剩余生命。
+阶段验收：`python -m engine.main --headless --level 1` 跑完全部波次（v1.1 起每关 6 波），打印 `WIN` / `LOSE` 与金币、剩余生命。
 
 ---
 
@@ -134,13 +135,14 @@ Event = {"type": str, "tick": int, ...}   # type ∈ kill | leak | wave | result
 | `tick` | int | 单调递增，暂停时不增长 |
 | `gold` / `hp` | int | 当前金币 / 剩余生命 |
 | `wave` | int | 当前波次，`0` = 尚未开始 |
+| `total_waves` | int | 本关总波数（v1.1 追加），界面据此显示「第 x / y 波」与是否还能叫下一波 |
 | `paused` | bool | 是否暂停 |
 | `speed` | int | 1 / 2 / 3 |
 | `towers` | 紧凑数组 | `[id, type, x, y, level]` |
 | `enemies` | 紧凑数组 | `[id, type, x, y, hp, max_hp]` |
 | `bullets` | 紧凑数组 | `[id, x, y, target_id]` |
 | `focus` | 对象或 `null`（可选扩展） | 当前锁定目标 `{"kind": "enemy"\|"obstacle", "id": int}`；未锁定为 `null` |
-| `obstacles` | 数组（可选扩展） | 可破坏障碍 `[{"id", "cell": [x,y], "size": [w,h], "hp", "max_hp"}]`；旧界面可忽略 |
+| `obstacles` | 数组（可选扩展） | 可破坏障碍 `[{"id", "cell": [x,y], "size": [w,h], "kind", "hp", "max_hp", "gold"}]`；`kind ∈ rock/tree/fence/well`，`gold` = 击毁奖励（v1.1 追加）；被击毁后从数组消失并释放占格 |
 
 ### 3.2 事件负载 `event`
 
@@ -150,7 +152,8 @@ Event = {"type": str, "tick": int, ...}   # type ∈ kill | leak | wave | result
 | `leak` | `enemy_id`, `enemy_type`, `hp_damage`, `hp_left` | 敌人抵达终点 |
 | `wave` | `wave`, `total` | 新一波开始 |
 | `result` | `win`(bool), `kills`, `leaks`, `gold_left`, `hp_left`, `duration_ticks` | 一局结束 |
-| `gold` | `delta`, `total` | 金币变化（建塔/升级/出售/击杀） |
+| `gold` | `delta`, `total` | 金币变化（建塔/升级/出售/击杀/击毁障碍） |
+| `obstacle_destroyed` | `obstacle_id`, `kind`, `gold`, `x`, `y` | 可破坏障碍被击毁（v1.1 追加）；同一 tick 先发同额 `gold` 事件再发本条 |
 | `info` | `code`, `cell`(可选) | 非法或失败的指令，`code ∈ too_poor / occupied / blocked / no_tower / max_level / bad_command` |
 | `engine_error` | `msg` | 顶层异常，发出后以退出码 1 结束进程 |
 
@@ -169,6 +172,7 @@ Event = {"type": str, "tick": int, ...}   # type ∈ kill | leak | wave | result
 | `grid.width` / `grid.height` | int | **格子从 0 开始计数**，宽高为格数 |
 | `path` | `[[x, y], ...]` | 折线顶点，含起点与终点，可含直角折点；相邻点须同行或同列 |
 | `blocked` | `[[x, y], ...]` | 可选，额外不可建格（装饰/障碍） |
+| `obstacles` | 数组，可选 | 可破坏障碍，默认 `[]`。每项 `{"cell": [x,y], "size": [w,h]?, "kind"?, "hp": float, "gold": int?}`：`kind ∈ rock/tree/fence/well`（默认 `rock`）、`size` 默认 `[1,1]`、`gold` 默认 `0`；须在界内，不得与道路、`blocked` 或其它障碍重叠。开局占格（不可建塔），击毁后释放占格并加 `gold` 金币（v1.1 追加） |
 
 > 派生出：`Path.length`、`start_cell = path[0]`、`end_cell = path[-1]`。
 
@@ -208,7 +212,8 @@ Event = {"type": str, "tick": int, ...}   # type ∈ kill | leak | wave | result
 | `level_id` | int | 所属关卡 |
 | `start_gold` | int | 开局金币 |
 | `start_hp` | int | 开局生命 |
-| `waves` | list | 按顺序，长度 = 波数（首版 3） |
+| `first_wave_delay` | float | 可选，默认 `0`。首波开始前的准备时间（秒），期间可建塔、打障碍；`next_wave` 可提前跳过（v1.1 追加） |
+| `waves` | list | 按顺序，长度 = 波数（v1.1 起两关各 6 波） |
 | `waves[].groups` | list | 本波出怪组，组间可并行 |
 | `waves[].groups[].enemy_type` | str | 对应 `enemy.json` 的 `type` |
 | `waves[].groups[].count` | int | 数量 |
@@ -292,10 +297,10 @@ Event = {"type": str, "tick": int, ...}   # type ∈ kill | leak | wave | result
 
 ### 9.1 配置校验清单（R5）
 
-- **map**：`grid.width/height > 0`；`path` 至少 2 点、全为 `(int, int)`、在界内、**相邻点必须同行或同列**且不重合；`blocked` 在界内。
+- **map**：`grid.width/height > 0`；`path` 至少 2 点、全为 `(int, int)`、在界内、**相邻点必须同行或同列**且不重合；`blocked` 在界内；`obstacles` 每项 `cell/size` 为整数且整体在界内、`size ≥ 1`、`kind ∈ {rock, tree, fence, well}`、`hp > 0`、`gold ≥ 0`，且各占格不得与道路、`blocked` 或其它障碍重叠。
 - **tower**：`type` 唯一；`levels` 非空；每级 `range > 0`、`interval > 0`、`damage ≥ 0`；`upgrade_cost` 为 int 且最后一级为 `0`；`effect.kind ∈ {single, slow}`，slow 需 `0 < factor ≤ 1`、`duration > 0`。
 - **enemy**：`type` 唯一；`hp > 0`、`speed > 0`；`armor` 可选且 `≥ 0`。
-- **wave**：`start_hp > 0`、`start_gold ≥ 0`；`waves` 非空；每组 `count ≥ 1`、`interval > 0`、`delay ≥ 0`；`enemy_type` **必须存在于 enemy.json**。
+- **wave**：`start_hp > 0`、`start_gold ≥ 0`、`first_wave_delay ≥ 0`（可选，默认 0）；`waves` 非空；每组 `count ≥ 1`、`interval > 0`、`delay ≥ 0`；`enemy_type` **必须存在于 enemy.json**。
 - 所有数值字段拒绝 `bool`（`True` 不是整数）；整数字段拒绝 `1.0` 这类浮点写法。
 
 ### 9.2 骨架期临时约定（v1.0 已移除）
@@ -311,7 +316,7 @@ Event = {"type": str, "tick": int, ...}   # type ∈ kill | leak | wave | result
 | # | 问题 | 约定值 | 归属 | 确认 |
 |---|---|---|---|---|
 | K1 | `pos_at(s)` 返回哪种坐标 | **返回格子中心坐标 = 格索引 + 0.5**。首点 `(0, 4)` → `pos_at(0) == (0.5, 4.5)`；末端同理。界面侧换算只有 `pixel = origin + coord * cell_size`，**引擎不再做任何 +0.5** | L1 | √ |
-| K2 | 下一波怎么来 | **自动推进**：本波出怪完毕 **且** 场上敌人为 0（子弹不计）→ 延迟 **3.0 秒**自动开下一波；`next_wave` 是**提前开**（跳过剩余等待，不叠加波次）。计时在 `waves.advance` | L2 | √ |
+| K2 | 下一波怎么来 | **自动推进**：本波出怪完毕 **且** 场上敌人为 0（子弹不计）→ 延迟 **3.0 秒**自动开下一波；`next_wave` 是**提前开**（跳过剩余等待，不叠加波次）。计时在 `waves.advance`。v1.1 补充：首波前先等待 `first_wave_delay`（§4.4，默认 0），`next_wave` 同样可提前跳过，暂停不消耗准备时间 | L2 | √ |
 | K3 | 出售返还多少 | `refund = floor((建造价 + 已花升级价) * 0.6)`；出售同时释放占格、移除该塔；L1 计算，L2 入账并加 `gold` 事件 | L1 算 / L2 入账 | √ |
 | K4 | 减速叠加规则 | **不叠加**：同一敌人只保留一个减速效果，`factor` 取更小者，`duration` 刷新为两者较大值；禁止乘算、禁止多段并存 | L1 | √ |
 | K5 | 敌人之间是否阻挡 | **不碰撞、可重叠**（与"塔和敌人不互相阻挡"一致）；同一 `s` 允许多只；索敌仍取 `s` 最大者 | L1 | √ |

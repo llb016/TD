@@ -1,48 +1,90 @@
 {
   "level_id": 1,
-  "start_gold": 150,
-  "start_hp": 18,
+  "start_gold": 200,
+  "start_hp": 20,
+  "first_wave_delay": 6.0,
   "waves": [
     {
       "groups": [
-        {"enemy_type": "grunt", "count": 5, "interval": 1.2, "delay": 0}
+        {"enemy_type": "grunt", "count": 4, "interval": 1.8, "delay": 0}
       ]
     },
     {
       "groups": [
-        {"enemy_type": "grunt", "count": 6, "interval": 1.0, "delay": 0},
-        {"enemy_type": "runner", "count": 3, "interval": 1.6, "delay": 3.0}
+        {"enemy_type": "grunt", "count": 6, "interval": 1.3, "delay": 0},
+        {"enemy_type": "runner", "count": 2, "interval": 1.5, "delay": 4.0}
       ]
     },
     {
       "groups": [
         {"enemy_type": "runner", "count": 4, "interval": 1.2, "delay": 0},
-        {"enemy_type": "grunt", "count": 8, "interval": 0.8, "delay": 2.0}
+        {"enemy_type": "grunt", "count": 8, "interval": 1.0, "delay": 2.5}
+      ]
+    },
+    {
+      "groups": [
+        {"enemy_type": "grunt", "count": 8, "interval": 0.85, "delay": 0},
+        {"enemy_type": "tank", "count": 4, "interval": 1.6, "delay": 2.0}
+      ]
+    },
+    {
+      "groups": [
+        {"enemy_type": "grunt", "count": 12, "interval": 0.68, "delay": 0},
+        {"enemy_type": "tank", "count": 7, "interval": 1.3, "delay": 2.0},
+        {"enemy_type": "runner", "count": 8, "interval": 0.72, "delay": 5.0}
+      ]
+    },
+    {
+      "groups": [
+        {"enemy_type": "tank", "count": 10, "interval": 1.0, "delay": 0},
+        {"enemy_type": "grunt", "count": 17, "interval": 0.58, "delay": 1.5},
+        {"enemy_type": "runner", "count": 10, "interval": 0.62, "delay": 4.0}
       ]
     }
   ],
   "levels": [
     {
       "level_id": 2,
-      "start_gold": 150,
-      "start_hp": 18,
+      "start_gold": 200,
+      "start_hp": 20,
+      "first_wave_delay": 6.0,
       "waves": [
         {
           "groups": [
             {"enemy_type": "grunt", "route": "upper", "count": 3, "interval": 1.8, "delay": 0},
-            {"enemy_type": "grunt", "route": "lower", "count": 2, "interval": 1.8, "delay": 1}
+            {"enemy_type": "grunt", "route": "lower", "count": 3, "interval": 1.8, "delay": 1.0}
           ]
         },
         {
           "groups": [
-            {"enemy_type": "grunt", "route": "lower", "count": 6, "interval": 1.0, "delay": 0},
-            {"enemy_type": "runner", "route": "upper", "count": 3, "interval": 1.6, "delay": 3.0}
+            {"enemy_type": "grunt", "route": "lower", "count": 6, "interval": 1.2, "delay": 0},
+            {"enemy_type": "runner", "route": "upper", "count": 4, "interval": 1.5, "delay": 3.0}
           ]
         },
         {
           "groups": [
-            {"enemy_type": "runner", "route": "lower", "count": 4, "interval": 1.2, "delay": 0},
-            {"enemy_type": "grunt", "route": "upper", "count": 8, "interval": 0.8, "delay": 2.0}
+            {"enemy_type": "grunt", "route": "upper", "count": 7, "interval": 1.0, "delay": 0},
+            {"enemy_type": "runner", "route": "lower", "count": 5, "interval": 1.1, "delay": 2.5}
+          ]
+        },
+        {
+          "groups": [
+            {"enemy_type": "tank", "route": "upper", "count": 5, "interval": 1.5, "delay": 0},
+            {"enemy_type": "grunt", "route": "lower", "count": 13, "interval": 0.8, "delay": 2.0}
+          ]
+        },
+        {
+          "groups": [
+            {"enemy_type": "tank", "route": "lower", "count": 11, "interval": 1.2, "delay": 0},
+            {"enemy_type": "grunt", "route": "upper", "count": 20, "interval": 0.62, "delay": 2.0},
+            {"enemy_type": "runner", "route": "lower", "count": 12, "interval": 0.68, "delay": 5.0}
+          ]
+        },
+        {
+          "groups": [
+            {"enemy_type": "tank", "route": "upper", "count": 16, "interval": 0.9, "delay": 0},
+            {"enemy_type": "grunt", "route": "lower", "count": 26, "interval": 0.55, "delay": 1.5},
+            {"enemy_type": "runner", "route": "upper", "count": 15, "interval": 0.6, "delay": 4.0}
           ]
         }
       ]

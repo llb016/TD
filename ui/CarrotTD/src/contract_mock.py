@@ -12,7 +12,7 @@ for x, y in vertices[1:]:
     while route[-1] != (x, y):
         a, b = route[-1]
         route.append((a + (x > a) - (x < a), b + (y > b) - (y < b)))
-prices = {"arrow": 60, "slow": 80}
+prices = {"arrow": 60, "slow": 60}
 
 
 def emit(kind, **values):
@@ -22,7 +22,7 @@ def emit(kind, **values):
 class Match:
     def __init__(self):
         self.tick = self.wave = self.kills = self.leaks = 0
-        self.gold, self.hp, self.speed = 150, 20, 1
+        self.gold, self.hp, self.speed = 200, 20, 1
         self.paused = self.ended = False
         self.towers, self.enemies, self.bullets = {}, {}, []
         self.serial = self.remaining = self.wait = 0
@@ -68,7 +68,7 @@ class Match:
             self.gold-=cost
         elif k in ("upgrade_tower","sell_tower") and c["tower_id"] in self.towers:
             t=self.towers[c["tower_id"]]
-            costs=[prices[t[1]],50 if t[1]=="arrow" else 60,80 if t[1]=="arrow" else 90]
+            costs=[prices[t[1]],50,80]
             if k=="sell_tower":
                 refund = sum(costs[:t[4]]) * 3 // 5
                 self.gold += refund

@@ -82,9 +82,10 @@ class TestConfigValidation(ConfigFixture):
         cfg = load(CONFIG_DIR, 1)
         self.assertEqual(cfg["map"]["id"], 1)
         self.assertEqual(len(cfg["towers"]), 2)
-        self.assertEqual(len(cfg["enemies"]), 2)
-        self.assertEqual(len(cfg["waves"]["waves"]), 3)
-        self.assertEqual(cfg["waves"]["start_gold"], 150)
+        self.assertEqual(len(cfg["enemies"]), 3)
+        self.assertEqual(len(cfg["waves"]["waves"]), 6)
+        self.assertEqual(cfg["waves"]["start_gold"], 200)
+        self.assertEqual(len(cfg["map"]["obstacles"]), 4)
 
     def test_zero_interval_rejected(self) -> None:
         self.patch("tower", lambda d: d[0]["levels"][0].update(interval=0))
@@ -206,6 +207,7 @@ class TestEventsAndSnapshot(unittest.TestCase):
             wave_index=1,
             paused=False,
             speed=1,
+            cfg={"waves": {"waves": [{}, {}, {}]}},
             towers={3: tower},
             enemies=[enemy],
             bullets=[bullet],
@@ -215,6 +217,8 @@ class TestEventsAndSnapshot(unittest.TestCase):
         state = snapshot(world)
 
         self.assertEqual(state["type"], "state")
+        self.assertEqual(state["wave"], 1)
+        self.assertEqual(state["total_waves"], 3)
         self.assertEqual(state["towers"], [[3, "arrow", 2, 4, 1]])
         self.assertEqual(state["enemies"], [[7, "grunt", 1.23, 2.47, 9.88, 10.0]])
         self.assertEqual(state["bullets"], [[11, 1.24, 2.0, 7]])

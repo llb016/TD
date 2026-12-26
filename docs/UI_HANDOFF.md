@@ -8,7 +8,7 @@
 
 ## 给逻辑组
 
-L1/L2 与关卡 2 传送阵已合入 main，真实三波回归通过（`python -B -m engine.tools.headless_run --regression`：不建塔判负、在 (5,5)/(11,7) 建箭塔判胜）。正式数据以 state 和 result 为准，info 提供 code、可选 cell 和 msg。地图和塔采用整数格索引，敌人、子弹位置使用连续格坐标。点击集火已接入：`toggle_focus` 指令与 `state.focus` / `state.obstacles` 为向后兼容扩展，旧界面忽略新字段即可。请共同验证三波中建塔扣费、出售退款、同 tick 事件先于快照、暂停期间指令、倍速与重新开局。
+L1/L2 与关卡 2 传送阵已合入 main，真实波次回归通过（`python -B -m engine.tools.headless_run --regression`；2026-12-26 起改为每关 6 波的三档回归：不建塔判负、两座不升级箭塔判负、自动升级并打障碍判胜）。正式数据以 state 和 result 为准，info 提供 code、可选 cell 和 msg。地图和塔采用整数格索引，敌人、子弹位置使用连续格坐标。点击集火已接入：`toggle_focus` 指令与 `state.focus` / `state.obstacles` 为向后兼容扩展，旧界面忽略新字段即可。请共同验证三波中建塔扣费、出售退款、同 tick 事件先于快照、暂停期间指令、倍速与重新开局。
 
 ## 联调记录
 

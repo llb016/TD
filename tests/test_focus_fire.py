@@ -158,7 +158,8 @@ class FocusFireProtocolTests(unittest.TestCase):
         state = snapshot(world)
         self.assertEqual(state["focus"], {"kind": "obstacle", "id": obstacle.id})
         self.assertEqual(state["obstacles"], [{
-            "id": obstacle.id, "cell": [2, 2], "size": [2, 1], "hp": 25.0, "max_hp": 25.0,
+            "id": obstacle.id, "cell": [2, 2], "size": [2, 1], "kind": "rock",
+            "hp": 25.0, "max_hp": 25.0, "gold": 0,
         }])
 
     def test_stdio_toggle_focus_flow(self):

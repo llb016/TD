@@ -41,6 +41,21 @@ static const QPixmap& battlePix(const char* name) {
     if(it==cache.cend()) it=cache.insert(key,QPixmap(QStringLiteral(":/battle/")+QString::fromLatin1(name)));
     return *it;
 }
+// 重甲精英「胖墩」：沿用胖乎乎的底图，压一层紫红色并放大，和普通小兵区分开
+static const QPixmap& tankPix() {
+    static const QPixmap pix=[]{
+        QPixmap base=battlePix("enemy_grunt.png");
+        if(base.isNull())return base;
+        QPixmap tinted(base.size());tinted.fill(Qt::transparent);
+        QPainter p(&tinted);
+        p.drawPixmap(0,0,base);
+        p.setCompositionMode(QPainter::CompositionMode_SourceAtop);
+        p.fillRect(base.rect(),QColor(150,58,196,92));
+        p.end();
+        return tinted;
+    }();
+    return pix;
+}
 static void drawPix(QPainter& p,const QRectF& target,const QPixmap& pix) {
     if(!pix.isNull())p.drawPixmap(target,pix,QRectF(pix.rect()));
 }
@@ -237,6 +252,19 @@ protected:
             p.drawEllipse(QRectF(bounds.left()+8,bounds.bottom()-13,bounds.width()-16,13));
             if(sprite)drawPix(p,bounds.adjusted(-6,-12,6,4),battlePix(sprite));
             p.restore();
+            // 可破坏障碍：掉血后显示血条，打掉给金币并腾出建塔格
+            if(o.maxHealth>0 && o.health<o.maxHealth) {
+                const qreal barW=qMin(bounds.width()+8,64.),barH=7.;
+                const QRectF bar(center.x()-barW/2,bounds.top()-14,barW,barH);
+                p.save();
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(60,45,25,170));
+                p.drawRoundedRect(bar,3.5,3.5);
+                p.setBrush(QColor("#ffb638"));
+                const qreal share=qBound(0.,double(o.health)/qMax(1.,double(o.maxHealth)),1.);
+                p.drawRoundedRect(QRectF(bar.left(),bar.top(),bar.width()*share,barH),3.5,3.5);
+                p.restore();
+            }
         }
         for(const auto& t:frame.towers) {
             const bool moving=map.platforms && map.platforms->contains(t.cell,frame.platformsFlipped);
@@ -272,14 +300,19 @@ protected:
             const auto center=entityPosition(e.position);
             const auto configured=enemyTypes.value(e.type);
             QString sprite;
+            const bool tank=configured.icon=="enemy_tank" || e.type=="tank";
             if(e.type.isEmpty())sprite=e.kind==MonsterKind::Runner?QStringLiteral(":/battle/enemy_runner.png"):QStringLiteral(":/battle/enemy_grunt.png");
             else if(configured.icon=="enemy_runner")sprite=QStringLiteral(":/battle/enemy_runner.png");
-            else if(configured.icon=="enemy_grunt")sprite=QStringLiteral(":/battle/enemy_grunt.png");
+            else if(configured.icon=="enemy_grunt"||tank)sprite=QStringLiteral(":/battle/enemy_grunt.png");
             p.save();
             p.setPen(Qt::NoPen);
             p.setBrush(QColor(60,45,25,50));
             p.drawEllipse(QRectF(center.x()-14,center.y()+12,28,8));
-            if(!sprite.isEmpty()) {
+            if(tank && !tankPix().isNull()) {
+                p.setBrush(QColor(150,58,196,55));
+                p.drawEllipse(center,30,30);
+                drawPix(p,QRectF(center.x()-29,center.y()-33,58,58),tankPix());
+            } else if(!sprite.isEmpty()) {
                 drawPix(p,QRectF(center.x()-23,center.y()-26,46,46),QPixmap(sprite));
             } else {
                 const QPolygonF triangle{center+QPointF(0,-10),center+QPointF(10,8),center+QPointF(-10,8)};
@@ -294,11 +327,12 @@ protected:
                 p.drawText(QRectF(center+QPointF(-45,14),QSizeF(90,16)),Qt::AlignCenter,configured.name);
             }
             const auto health=qBound(0.,double(e.health)/qMax(1.,e.maxHealth),1.);
+            const qreal barHalf=tank?18:14,barY=center.y()-(tank?38:28);
             p.setPen(Qt::NoPen);
             p.setBrush(QColor("#4a5a45"));
-            p.drawRoundedRect(QRectF(center.x()-14,center.y()-28,28,5),2.5,2.5);
-            p.setBrush(QColor("#7bd24a"));
-            p.drawRoundedRect(QRectF(center.x()-14,center.y()-28,28*health,5),2.5,2.5);
+            p.drawRoundedRect(QRectF(center.x()-barHalf,barY,barHalf*2,5),2.5,2.5);
+            p.setBrush(tank?QColor("#c86be0"):QColor("#7bd24a"));
+            p.drawRoundedRect(QRectF(center.x()-barHalf,barY,barHalf*2*health,5),2.5,2.5);
             p.restore();
         }
         for(const auto& b:frame.bullets) {
@@ -1920,6 +1954,7 @@ int main(int argc,char** argv) {
             clickMap(ui.scene,{9,1});
             ui.towerButtons.first()->click();
             if(!waitFor([&]{return ui.notice->text().contains("blocked");},5000))return 34;
+            ui.nextButton->click();  // 跳过首波准备时间，直接测传送阵穿越
             for(int speed:{2,3}){
                 ui.speedButton->click();
                 if(!waitFor([&]{return ui.scene->frame.speed==speed;},5000))return 35;
@@ -1945,7 +1980,7 @@ int main(int argc,char** argv) {
                 while(!predicate() && elapsed.elapsed()<timeoutMs)waitForEvents(20);
                 return predicate();
             };
-            if(!awaitFrame([&]{return ui.gameActive() && ui.scene->frame.gold==150;},6000))return 41;
+            if(!awaitFrame([&]{return ui.gameActive() && ui.scene->frame.gold==200;},6000))return 41;
             if(!awaitFrame([&]{return !ui.scene->frame.enemies.isEmpty()
                 && ui.scene->frame.enemies.first().id.toInt()>0;},12000))return 42;
             const int enemyId=ui.scene->frame.enemies.first().id.toInt();
@@ -1970,10 +2005,10 @@ int main(int argc,char** argv) {
         if(app.arguments().contains("--contract-smoke")){
             ui.playButton->click();ui.startButton->click();
             auto wait=[&](auto predicate){QElapsedTimer elapsed;elapsed.start();while(!predicate() && elapsed.elapsed()<6000)waitForEvents(15);return predicate();};
-            if(!wait([&]{return ui.gameActive() && ui.scene->frame.gold==150;}))return 11;
+            if(!wait([&]{return ui.gameActive() && ui.scene->frame.gold==200;}))return 11;
             if(ui.scene->map.columns!=16 || ui.towerButtons.size()!=2)return 12;
             ui.scene->cellClicked({3,3});ui.towerButtons.first()->click();
-            if(!wait([&]{return ui.scene->frame.gold==90;}))return 13;
+            if(!wait([&]{return ui.scene->frame.gold==140;}))return 13;
             if(!ui.towerButtons.first()->isHidden() || ui.upgradeButton->isHidden())return 18;
             Command duplicate{Action::Build};duplicate.cell={3,3};duplicate.towerType="arrow";ui.onCommand(duplicate);
             if(!wait([&]{return ui.notice->text().contains("occupied");}))return 16;
@@ -1982,11 +2017,11 @@ int main(int argc,char** argv) {
             if(!wait([&]{return ui.scene->frame.speed==2;}))return 14;
             ui.nextButton->click();
             QElapsedTimer battle;battle.start();
-            while(ui.pages->currentIndex()!=2 && battle.elapsed()<90000)waitForEvents(30);
+            while(ui.pages->currentIndex()!=2 && battle.elapsed()<240000)waitForEvents(30);
             if(ui.pages->currentIndex()!=2)return 19;
             ui.restartButton->click();
             if(ui.scene->selected || !ui.scene->frame.towers.isEmpty() || !ui.hud->text().isEmpty())return 20;
-            if(!wait([&]{return ui.gameActive() && ui.scene->frame.gold==150 && ui.scene->frame.wave==0;}))return 21;
+            if(!wait([&]{return ui.gameActive() && ui.scene->frame.gold==200 && ui.scene->frame.wave==0;}))return 21;
             ui.close();
             return wait([&]{return !ui.isVisible();})?0:15;
         }

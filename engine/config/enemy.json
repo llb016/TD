@@ -6,7 +6,7 @@
     "hp": 40,
     "speed": 1.2,
     "leak_damage": 1,
-    "gold_reward": 8,
+    "gold_reward": 6,
     "armor": 0
   },
   {
@@ -16,7 +16,17 @@
     "hp": 22,
     "speed": 2.4,
     "leak_damage": 1,
-    "gold_reward": 10,
+    "gold_reward": 8,
     "armor": 0
+  },
+  {
+    "type": "tank",
+    "name": "胖墩",
+    "icon": "enemy_tank",
+    "hp": 150,
+    "speed": 0.85,
+    "leak_damage": 2,
+    "gold_reward": 20,
+    "armor": 2
   }
 ]

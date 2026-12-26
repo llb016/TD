@@ -103,7 +103,8 @@
 | `kill` | `tick`, `enemy_id`, `enemy_type`, `gold`, `x`, `y` | 敌人被击杀 |
 | `leak` | `tick`, `enemy_id`, `enemy_type`, `hp_damage`, `hp_left` | 敌人抵终点 |
 | `wave` | `tick`, `wave`, `total` | 新一波开始 |
-| `gold` | `tick`, `delta`, `total` | 金币变化 |
+| `gold` | `tick`, `delta`, `total` | 金币变化（击杀 / 建塔 / 升级 / 出售 / 击毁障碍） |
+| `obstacle_destroyed` | `tick`, `obstacle_id`, `kind`, `gold`, `x`, `y` | 可破坏障碍被击毁（v1.1；先发同额 `gold` 再发本条） |
 | `result` | `tick`, `win`, `kills`, `leaks`, `gold_left`, `hp_left`, `duration_ticks` | 胜负已定，之后不再发 `state` |
 | `info` | `code`, `tick`, `cell`(可选), `msg`(可选) | 非法指令或失败提示（B8） |
 | `engine_error` | `code`, `msg` | 顶层异常，随后进程退出 |
@@ -121,9 +122,10 @@
 {
   "type": "state",
   "tick": 5,
-  "gold": 150,
-  "hp": 18,
+  "gold": 200,
+  "hp": 20,
   "wave": 0,
+  "total_waves": 6,
   "paused": false,
   "speed": 1,
   "towers": [[1, "arrow", 5, 5, 1]],
@@ -140,9 +142,10 @@
 | `enemies` | 数组 | `[id, type, x, y, hp, max_hp]` |
 | `bullets` | 数组 | `[id, x, y, target_id]` |
 | `focus` | 对象或 `null`（可选扩展） | 当前集火锁定 `{"kind": "enemy"\|"obstacle", "id": int}` |
-| `obstacles` | 数组（可选扩展） | 可破坏障碍 `[{"id", "cell":[x,y], "size":[w,h], "hp", "max_hp"}]` |
+| `total_waves` | int（v1.1 追加） | 本关总波数 |
+| `obstacles` | 数组（可选扩展） | 可破坏障碍 `[{"id", "cell":[x,y], "size":[w,h], "kind", "hp", "max_hp", "gold"}]`；`kind ∈ rock/tree/fence/well` |
 
-`focus` 与 `obstacles` 为 v1 向后兼容扩展，旧界面（如当前 Qt 工程）忽略即可，不影响既有联调。
+`focus`、`obstacles`、`total_waves` 与 `obstacle_destroyed` 都是 v1 向后兼容扩展（v1.1，2026-12-26 追加），旧界面忽略即可，不影响既有联调。`map` 消息字段未变：障碍物只从 `state.obstacles` 下发。
 
 ---
 

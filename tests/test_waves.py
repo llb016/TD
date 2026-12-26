@@ -12,6 +12,7 @@ from engine.main import CONFIG_DIR, Engine
 class TestWaves(unittest.TestCase):
     def setUp(self):
         cfg = load(CONFIG_DIR)
+        cfg["waves"]["first_wave_delay"] = 0  # 这组用例只测波次本身，首波准备另测
         cfg["waves"]["waves"] = [
             {"groups": [
                 {"enemy_type": "grunt", "count": 2, "delay": 0, "interval": DT * 2},
@@ -82,7 +83,7 @@ class TestDriver(unittest.TestCase):
         engine.handle({"type": "pause"})
         engine.handle({"type": "place_tower", "tower_type": "arrow", "cell": (5, 5)})
         engine._step_and_emit()
-        self.assertEqual(messages[-1]["gold"], 90)
+        self.assertEqual(messages[-1]["gold"], 140)  # 200 起始金币 - 60 箭塔
         self.assertEqual(messages[-1]["tick"], 0)
         self.assertFalse(any(msg["type"] == "gold" for msg in messages))
         engine.handle({"type": "resume"})

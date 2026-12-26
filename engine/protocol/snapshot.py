@@ -26,12 +26,15 @@ def snapshot(world) -> dict:
         [bullet.id, _r(bullet.x), _r(bullet.y), bullet.target_id] for bullet in world.bullets
     ]
 
+    waves_cfg = (getattr(world, "cfg", None) or {}).get("waves") or {}
+    schedule = waves_cfg.get("waves") if isinstance(waves_cfg, dict) else None
     state = {
         "type": "state",
         "tick": int(world.tick),
         "gold": int(world.gold),
         "hp": int(world.hp),
         "wave": int(world.wave_index),
+        "total_waves": len(schedule) if isinstance(schedule, list) else 0,
         "paused": bool(world.paused),
         "speed": int(world.speed),
         "towers": towers,
@@ -49,8 +52,10 @@ def snapshot(world) -> dict:
                 "id": int(obstacle.id),
                 "cell": [int(obstacle.cell[0]), int(obstacle.cell[1])],
                 "size": [int(obstacle.size[0]), int(obstacle.size[1])],
+                "kind": obstacle.kind,
                 "hp": _r(obstacle.hp),
                 "max_hp": _r(obstacle.max_hp),
+                "gold": int(obstacle.reward),
             }
             for obstacle in focus.obstacles.values()
         ]

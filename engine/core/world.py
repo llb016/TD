@@ -47,6 +47,7 @@ class World:
         self.wave_requested = False
         self.wave_elapsed = 0.0
         self.intermission = 0.0
+        self.first_wave_delay = float(cfg["waves"].get("first_wave_delay", 0.0))
         self.group_spawned: list[int] = []
         self.enemy_types = {enemy["type"]: enemy for enemy in cfg["enemies"]}
         self.result = ""
@@ -63,6 +64,12 @@ class World:
         self.leaks = 0
         self._next_id_value = 1
         self.focus = FocusFire(self)
+        # 地图自带的可破坏障碍（§4.1 obstacles）：占住可建格，击毁后释放并给金币
+        for spec in map_cfg.get("obstacles", ()):
+            self.focus.add_obstacle(
+                tuple(spec["cell"]), spec["hp"], tuple(spec["size"]),
+                kind=spec["kind"], reward=spec["gold"],
+            )
 
     @classmethod
     def create(cls, level_id: int, cfg: dict, seed: int = 0) -> "World":

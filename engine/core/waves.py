@@ -40,9 +40,11 @@ def advance(world, dt: float) -> None:
     if not world.wave_active:
         if world.wave_index == len(schedule):
             return
-        if world.wave_index and not world.wave_requested:
+        if not world.wave_requested:
+            # 首波前等待 first_wave_delay（布防/发育期），波间等待 INTERMISSION
+            wait = getattr(world, "first_wave_delay", 0.0) if not world.wave_index else INTERMISSION
             world.intermission += dt
-            if world.intermission + EPSILON < INTERMISSION:
+            if world.intermission + EPSILON < wait:
                 return
         start_wave(world)
 

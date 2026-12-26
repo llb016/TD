@@ -46,6 +46,18 @@ def leak(tick: int, enemy_id: int, enemy_type: str, hp_damage: int, hp_left: int
     }
 
 
+def obstacle_destroyed(tick: int, obstacle_id: int, kind: str, gold: int, x: float, y: float) -> dict:
+    return {
+        "type": "obstacle_destroyed",
+        "tick": int(tick),
+        "obstacle_id": int(obstacle_id),
+        "kind": kind,
+        "gold": int(gold),
+        "x": _r(x),
+        "y": _r(y),
+    }
+
+
 def wave(tick: int, index: int, total: int) -> dict:
     return {"type": "wave", "tick": int(tick), "wave": int(index), "total": int(total)}
 

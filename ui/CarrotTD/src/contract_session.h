@@ -135,7 +135,9 @@ class ContractSession : public QObject {
             if(tick<0 || tick<latestTick)return;
             latestTick=tick;
             Frame f;f.continuousCoordinates=true;f.gold=o["gold"].toInt();f.health=o["hp"].toInt();f.wave=o["wave"].toInt();
-            f.speed=o["speed"].toInt();f.paused=o["paused"].toBool();f.canNextWave=f.wave<3;
+            const int totalWaves=o["total_waves"].toInt(0);
+            if(totalWaves>0)f.totalWaves=totalWaves;
+            f.speed=o["speed"].toInt();f.paused=o["paused"].toBool();f.canNextWave=f.wave<f.totalWaves;
             for(auto v:o["towers"].toArray()){
                 auto a=v.toArray();Tower tower{QString::number(a.at(0).toInt()),a.at(1).toString(),point(a,2).toPoint(),a.at(4).toInt()};
                 auto prices=costs.value(tower.type);tower.upgradeCost=prices.value(tower.level,-1);
@@ -158,11 +160,15 @@ class ContractSession : public QObject {
                 auto cell=a["cell"].toArray(),size=a["size"].toArray();
                 if(cell.size()==2)obstacle.cell={cell[0].toInt(),cell[1].toInt()};
                 if(size.size()==2)obstacle.span={size[0].toInt(),size[1].toInt()};
+                const QString kind=a["kind"].toString();
+                obstacle.kind=kind=="tree"?ObstacleKind::Tree:kind=="fence"?ObstacleKind::Fence
+                    :kind=="well"?ObstacleKind::Well:kind=="large_rock"?ObstacleKind::LargeRock
+                    :ObstacleKind::SmallRock;
                 obstacle.health=a["hp"].toDouble();obstacle.maxHealth=a["max_hp"].toDouble();
                 f.obstacles.append(obstacle);
             }
             ui.receiveFrame(f);
-            if(phase==FramePending){deadline.stop();ui.gameStarted();ui.notice->setText("点击空地建塔，或开始下一波。");phase=Playing;}
+            if(phase==FramePending){deadline.stop();ui.gameStarted();ui.notice->setText("点击空地建塔；点击路边的石头、树、栅栏、水井集火打掉，可得金币并腾出格子。");phase=Playing;}
         } else if(phase==Playing && type=="result"){
             phase=Ended;ui.receiveEvent({EventKind::Result,{},o["win"].toBool()});
             ui.resultSummary->setText(QString("击杀 %1　漏怪 %2　剩余金币 %3　生命 %4　耗时 %5 tick").arg(o["kills"].toInt()).arg(o["leaks"].toInt()).arg(o["gold_left"].toInt()).arg(o["hp_left"].toInt()).arg(o["duration_ticks"].toInt()));
@@ -183,6 +189,11 @@ class ContractSession : public QObject {
             }else if(type=="gold"){
                 const int delta=o["delta"].toInt();
                 event.message=QString("金币变化 %1%2，本次结余 %3").arg(delta>0?"+":"").arg(delta).arg(o["total"].toInt());
+            }else if(type=="obstacle_destroyed"){
+                const QString kind=o["kind"].toString();
+                const QString label=kind=="tree"?QStringLiteral("小树"):kind=="fence"?QStringLiteral("栅栏")
+                    :kind=="well"?QStringLiteral("水井"):QStringLiteral("石头");
+                event.message=QString("击破了%1，获得 %2 金币").arg(label).arg(o["gold"].toInt());
             }else if(type=="info")event.message=reason(o);
             else return;
             ui.receiveEvent(event);

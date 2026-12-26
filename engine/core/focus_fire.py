@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from math import hypot, isfinite
 from typing import Literal
 
+from ..protocol import events
+
 
 @dataclass(frozen=True)
 class TargetRef:
@@ -34,6 +36,8 @@ class Obstacle:
     cell: tuple[int, int]
     size: tuple[int, int]
     max_hp: float
+    kind: str = "rock"
+    reward: int = 0
     hp: float = field(init=False)
     path: _ObstaclePath = field(init=False, repr=False)
     s = 0.0
@@ -89,7 +93,8 @@ class FocusFire:
         return True
 
     def add_obstacle(self, cell: tuple[int, int], hp: float,
-                     size: tuple[int, int] = (1, 1)) -> Obstacle:
+                     size: tuple[int, int] = (1, 1), *,
+                     kind: str = "rock", reward: int = 0) -> Obstacle:
         """原子占用一块可建区域；位置和血量不合法时不分配 ID 或格子。"""
         x, y = cell
         width, height = size
@@ -104,7 +109,8 @@ class FocusFire:
         if not all(grid.is_buildable(point) for point in cells):
             raise ValueError("障碍不能覆盖已有的道路、固定禁建格或实体")
 
-        obstacle = Obstacle(self.world.next_id(), (x, y), (width, height), hp)
+        obstacle = Obstacle(self.world.next_id(), (x, y), (width, height), hp,
+                            kind=str(kind), reward=max(0, int(reward)))
         for point in cells:
             grid.occupy(point, obstacle.id)
         self.obstacles[obstacle.id] = obstacle
@@ -128,7 +134,7 @@ class FocusFire:
         return targets
 
     def cleanup(self) -> None:
-        """在每帧伤害结算后释放被击毁障碍原有的格子。"""
+        """在每帧伤害结算后释放被击毁障碍原有的格子，并结算击毁奖励（§3.2）。"""
         grid = self.world.grid
         for obstacle in list(self.obstacles.values()):
             if obstacle.alive:
@@ -137,6 +143,12 @@ class FocusFire:
                 if grid.occupant(point) == obstacle.id:
                     grid.release(point)
             del self.obstacles[obstacle.id]
+            if obstacle.reward > 0:
+                self.world.gold += obstacle.reward
+                self.world.emit(events.gold(self.world.tick, obstacle.reward, self.world.gold))
+            x, y = obstacle.pos
+            self.world.emit(events.obstacle_destroyed(
+                self.world.tick, obstacle.id, obstacle.kind, obstacle.reward, x, y))
         self._locked_target()
 
     def _locked_target(self):

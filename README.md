@@ -50,7 +50,7 @@ python -B -m unittest discover -s tests
 # 2. 以 stdio 模式启动引擎（界面/桥接层用的就是这个）
 python -m engine.main --stdio
 
-# 3. 命令行跑分：不开界面跑完 3 波，打印 WIN / LOSE
+# 3. 命令行跑分：不开界面跑完全部波次（当前每关 6 波），打印 WIN / LOSE
 python -m engine.main --headless --level 1 --seed 0
 
 # 4. 不知道协议怎么发？用回放工具把一串指令喂给引擎并打印响应
@@ -105,12 +105,13 @@ python -m engine.main --headless --level 1 --seed 0 --max-ticks 20000
 | L1 地图几何、实体、战斗结算、点击集火 | 完成 |
 | L2 波次调度、30Hz 主循环、金币/生命结算、胜负判定 | 完成 |
 | 关卡 2「春芽秘径」双传送阵与双刷怪路线 | 完成 |
+| 数值平衡与可破坏障碍（v1.1）：每关 6 波 + 首波 6 秒准备期、3 种敌人（新增重甲「胖墩」）、地图障碍可集火打掉换金币并腾格 | 完成（2026-12-26，见 `CONTRACT.md` §3/§4 增补） |
 | Qt 界面与搭桥层（PROTOCOL v1、QProcess 会话、点击集火、Python 桥接会话） | 完成 |
-| 全部测试 | **181 项全绿**（`python -B -m unittest discover -s tests`） |
+| 全部测试 | **193 项全绿**（`python -B -m unittest discover -s tests`） |
 | 契约签字冻结 | **已冻结 v1.0（2026-12-26）**，三组逐条确认完成（`CONTRACT.md` §1/§8/§9/§10 与 `TEAM_INTERFACE.md` B/U 全部 √） |
 | CI workflow | 已配置（`.github/workflows/ci.yml`：Python 3.10/3.13 引擎与桥接 + Qt 三项冒烟） |
 
-关卡回归：`python -B -m engine.tools.headless_run --regression`（不建塔判负、两座箭塔判胜）。
+关卡回归：`python -B -m engine.tools.headless_run --regression`（第一关三档：不建塔判负、两座不升级的箭塔判负、会升级并打障碍的自动打法判胜，均要求打满 6 波）。
 
 Qt 界面冒烟（需 Qt 6 与 CMake，先构建再 `ctest`）：
 
