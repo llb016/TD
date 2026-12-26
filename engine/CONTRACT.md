@@ -4,6 +4,7 @@
 > 状态：**已冻结 v1.0（2026-12-26）** —— §1 / §8 / §9 / §10 全部逐条确认，之后**只加不改**。
 > 修改方式：改本文件 + 改 `tests/test_contract.py`，两人 review 后当次合并。
 > 增补 v1.1（2026-12-26，只加不改，旧界面可忽略）：§3.1 追加 `total_waves`、`obstacles[].kind/gold`；§3.2 追加 `obstacle_destroyed`；§4.1 追加 `obstacles`；§4.4 追加 `first_wave_delay`；K2 补充首波准备期。
+> 增补 v1.2（2026-12-26，只加不改）：§4.2 / §9.1 追加溅射 `effect.kind = "splash"`（`radius`、`factor`）与第三座塔 `bomb`「南瓜炮」；协议字段不变（塔类型仍走 `towers[].type` 与 `place_tower`）。
 
 ---
 
@@ -190,7 +191,7 @@ Event = {"type": str, "tick": int, ...}   # type ∈ kill | leak | wave | result
 | `levels[].range` | float | 射程（格） |
 | `levels[].interval` | float | 攻击间隔（秒） |
 | `levels[].upgrade_cost` | int | 升到 **下一级** 的价格；最后一级填 `0` |
-| `effect` | dict | `{"kind": "single"}` 或 `{"kind": "slow", "factor": 0.5, "duration": 1.5}` |
+| `effect` | dict | `{"kind": "single"}`、`{"kind": "slow", "factor": 0.5, "duration": 1.5}` 或 `{"kind": "splash", "radius": 1.1, "factor": 0.5}`：溅射塔命中主目标全额伤害后，以命中点为中心、`radius` 格内（含边界）的其它存活敌人各受 `damage × factor` 伤害（护甲逐敌结算，主目标不重复受伤） |
 
 ### 4.3 `config/enemy.json`
 
@@ -298,7 +299,7 @@ Event = {"type": str, "tick": int, ...}   # type ∈ kill | leak | wave | result
 ### 9.1 配置校验清单（R5）
 
 - **map**：`grid.width/height > 0`；`path` 至少 2 点、全为 `(int, int)`、在界内、**相邻点必须同行或同列**且不重合；`blocked` 在界内；`obstacles` 每项 `cell/size` 为整数且整体在界内、`size ≥ 1`、`kind ∈ {rock, tree, fence, well}`、`hp > 0`、`gold ≥ 0`，且各占格不得与道路、`blocked` 或其它障碍重叠。
-- **tower**：`type` 唯一；`levels` 非空；每级 `range > 0`、`interval > 0`、`damage ≥ 0`；`upgrade_cost` 为 int 且最后一级为 `0`；`effect.kind ∈ {single, slow}`，slow 需 `0 < factor ≤ 1`、`duration > 0`。
+- **tower**：`type` 唯一；`levels` 非空；每级 `range > 0`、`interval > 0`、`damage ≥ 0`；`upgrade_cost` 为 int 且最后一级为 `0`；`effect.kind ∈ {single, slow, splash}`，slow 需 `0 < factor ≤ 1`、`duration > 0`；splash 需 `radius > 0`、`0 < factor ≤ 1`。
 - **enemy**：`type` 唯一；`hp > 0`、`speed > 0`；`armor` 可选且 `≥ 0`。
 - **wave**：`start_hp > 0`、`start_gold ≥ 0`、`first_wave_delay ≥ 0`（可选，默认 0）；`waves` 非空；每组 `count ≥ 1`、`interval > 0`、`delay ≥ 0`；`enemy_type` **必须存在于 enemy.json**。
 - 所有数值字段拒绝 `bool`（`True` 不是整数）；整数字段拒绝 `1.0` 这类浮点写法。

@@ -18,7 +18,7 @@ Python 3.10.11、Qt 6.10.2、Qt Creator 20.0.1、MinGW 13.1，CMake 工程使用
 
 联调模式将玩家选择发给引擎，由引擎裁决建造、升级和出售。HUD 读取 state，结算读取 result。结算后再次 start 复用进程，发送前清空实体、选中格、配置与显示缓存。
 
-点击怪物或障碍可发送 `toggle_focus`（`target_kind` / `target_id`），state 中的 `focus` 与 `obstacles` 会回显锁定状态并在场景里高亮；再次点击同一目标或点「取消集火」解锁。地图上的石头、小树、栅栏、水井是可破坏障碍（`state.obstacles[].kind` 决定贴图）：被塔打到会显示血条，击毁后收到 `obstacle_destroyed` 并加金币、腾出建塔格。HUD 的「第 x / y 波」与「开始下一波」按钮读 `state.total_waves`；首波开始前有 6 秒准备时间，点「开始下一波」可提前开怪。退出流程按 PROTOCOL v1：发 `exit` → 等 `BYE`（1.5 秒）→ `terminate()` → 1 秒 → `kill()`。
+点击怪物或障碍可发送 `toggle_focus`（`target_kind` / `target_id`），state 中的 `focus` 与 `obstacles` 会回显锁定状态并在场景里高亮；再次点击同一目标或点「取消集火」解锁。地图上的石头、小树、栅栏、水井是可破坏障碍（`state.obstacles[].kind` 决定贴图）：被塔打到会显示血条，击毁后收到 `obstacle_destroyed` 并加金币、腾出建塔格。HUD 的「第 x / y 波」与「开始下一波」按钮读 `state.total_waves`；首波开始前有 6 秒准备时间，点「开始下一波」可提前开怪。建塔栏按引擎 `config` 下发的顺序列出三种炮台：箭塔（`arrow`）、冰塔（`slow`）、南瓜炮（`bomb`，贴图 `:/battle/tower_bomb.png`，命中后对落点周围小怪造成溅射伤害）。升级价格从引擎的 `tower.json` 读取。退出流程按 PROTOCOL v1：发 `exit` → 等 `BYE`（1.5 秒）→ `terminate()` → 1 秒 → `kill()`。
 
 ## 问题定位与团队安排
 

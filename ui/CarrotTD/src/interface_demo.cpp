@@ -273,6 +273,7 @@ protected:
             QString resource;
             if(t.type=="arrow"||sceneTowerIcon=="tower_arrow")resource=QStringLiteral(":/battle/tower_arrow.png");
             else if(t.type=="slow"||sceneTowerIcon=="tower_slow")resource=QStringLiteral(":/battle/tower_slow.png");
+            else if(t.type=="bomb"||sceneTowerIcon=="tower_bomb")resource=QStringLiteral(":/battle/tower_bomb.png");
             else if(sceneTowerIcon.startsWith(":/"))resource=sceneTowerIcon;
             else resource=QStringLiteral(":/towers/%1-1.png").arg(t.type);
             QPixmap pix(resource);
@@ -2006,7 +2007,7 @@ int main(int argc,char** argv) {
             ui.playButton->click();ui.startButton->click();
             auto wait=[&](auto predicate){QElapsedTimer elapsed;elapsed.start();while(!predicate() && elapsed.elapsed()<6000)waitForEvents(15);return predicate();};
             if(!wait([&]{return ui.gameActive() && ui.scene->frame.gold==200;}))return 11;
-            if(ui.scene->map.columns!=16 || ui.towerButtons.size()!=2)return 12;
+            if(ui.scene->map.columns!=16 || ui.towerButtons.size()!=3)return 12;
             ui.scene->cellClicked({3,3});ui.towerButtons.first()->click();
             if(!wait([&]{return ui.scene->frame.gold==140;}))return 13;
             if(!ui.towerButtons.first()->isHidden() || ui.upgradeButton->isHidden())return 18;

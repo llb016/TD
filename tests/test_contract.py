@@ -81,7 +81,7 @@ class TestConfigValidation(ConfigFixture):
     def test_default_config_loads(self) -> None:
         cfg = load(CONFIG_DIR, 1)
         self.assertEqual(cfg["map"]["id"], 1)
-        self.assertEqual(len(cfg["towers"]), 2)
+        self.assertEqual(len(cfg["towers"]), 3)
         self.assertEqual(len(cfg["enemies"]), 3)
         self.assertEqual(len(cfg["waves"]["waves"]), 6)
         self.assertEqual(cfg["waves"]["start_gold"], 200)
@@ -135,6 +135,24 @@ class TestConfigValidation(ConfigFixture):
             load(self.dir, 1)
         self.assertIn("最后一级", str(ctx.exception))
 
+    def test_splash_effect_requires_positive_radius(self) -> None:
+        self.patch("tower", lambda d: d[2]["effect"].update(radius=0))
+        with self.assertRaises(ConfigError) as ctx:
+            load(self.dir, 1)
+        self.assertIn("radius", str(ctx.exception))
+
+    def test_splash_effect_rejects_factor_above_one(self) -> None:
+        self.patch("tower", lambda d: d[2]["effect"].update(factor=1.2))
+        with self.assertRaises(ConfigError) as ctx:
+            load(self.dir, 1)
+        self.assertIn("factor", str(ctx.exception))
+
+    def test_unknown_effect_kind_rejected(self) -> None:
+        self.patch("tower", lambda d: d[2]["effect"].update(kind="poison"))
+        with self.assertRaises(ConfigError) as ctx:
+            load(self.dir, 1)
+        self.assertIn("single / slow / splash", str(ctx.exception))
+
     def test_missing_level_config(self) -> None:
         with self.assertRaises(ConfigError):
             load(self.dir, 9)
@@ -142,7 +160,7 @@ class TestConfigValidation(ConfigFixture):
     def test_utf8_bom_tolerated(self) -> None:
         path = self.dir / "tower.json"
         path.write_text(path.read_text(encoding="utf-8"), encoding="utf-8-sig")
-        self.assertEqual(len(load(self.dir, 1)["towers"]), 2)
+        self.assertEqual(len(load(self.dir, 1)["towers"]), 3)
 
 
 class TestCommandParsing(unittest.TestCase):
@@ -324,7 +342,10 @@ class TestStdioLifecycle(unittest.TestCase):
         self.assertEqual(map_msg["grid"], {"width": 16, "height": 10})
 
         config_msg = messages[types.index("config")]
-        self.assertEqual({tower["icon"] for tower in config_msg["towers"]}, {"tower_arrow", "tower_slow"})
+        self.assertEqual(
+            {tower["icon"] for tower in config_msg["towers"]},
+            {"tower_arrow", "tower_slow", "tower_bomb"},
+        )
         self.assertTrue(all("cost" in tower for tower in config_msg["towers"]))
 
     def test_headless_fails_cleanly_while_unimplemented(self) -> None:

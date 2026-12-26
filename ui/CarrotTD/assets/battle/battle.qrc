@@ -4,6 +4,7 @@
     <file>stone_road.png</file>
     <file>tower_arrow.png</file>
     <file>tower_slow.png</file>
+    <file>tower_bomb.png</file>
     <file>enemy_grunt.png</file>
     <file>enemy_runner.png</file>
     <file>carrot_goal.png</file>

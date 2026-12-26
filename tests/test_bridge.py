@@ -51,7 +51,7 @@ class TestRealEngineBridge(Fixture):
 
             map_msg, config_msg, state = session.start_game(1)
             self.assertEqual(map_msg["name"], "第一关·林间小道")
-            self.assertEqual([t["type"] for t in config_msg["towers"]], ["arrow", "slow"])
+            self.assertEqual([t["type"] for t in config_msg["towers"]], ["arrow", "slow", "bomb"])
             self.assertEqual(state["type"], "state")
             self.assertEqual(state["gold"], 200)
             self.assertIn("focus", state)

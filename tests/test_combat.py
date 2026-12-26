@@ -464,5 +464,66 @@ class TestBulletOnTargetKilledSameFrame(unittest.TestCase):
         self.assertGreater(shooter.id, 0)
 
 
+BOMB_INSTANT = {
+    "type": "bomb",
+    "cost": 90,
+    "projectile_speed": 0,
+    "effect": {"kind": "splash", "radius": 1.25, "factor": 0.5},
+    "levels": [{"damage": 20.0, "range": 2.5, "interval": 1.0, "upgrade_cost": 0}],
+}
+BOMB_FLYING = dict(BOMB_INSTANT, projectile_speed=9.0)
+
+
+class TestSplash(unittest.TestCase):
+    """BOMB · 溅射：主目标全额，命中点 radius 内其它存活敌人按 factor 受伤。"""
+
+    def setUp(self) -> None:
+        self.world = make_world()
+        add_tower(self.world, BOMB_INSTANT, (0, 4))  # 塔心 (0.5, 4.5)
+        self.primary = add_enemy(self.world, s=2.0)  # (2.5, 4.5) 射程 2.0 内最靠前
+        self.near = add_enemy(self.world, s=1.0)  # 距命中点 1.0
+        self.far = add_enemy(self.world, s=4.0)  # 距命中点 2.0 > 1.25
+
+    def test_primary_full_and_neighbours_fraction(self) -> None:
+        run_ticks(self.world, 1)
+        self.assertEqual(self.primary.hp, 20.0)
+        self.assertEqual(self.near.hp, 30.0)
+        self.assertEqual(self.far.hp, 40.0)
+
+    def test_radius_boundary_is_inclusive(self) -> None:
+        edge = add_enemy(self.world, s=0.75)  # (1.25, 4.5)，距命中点正好 1.25
+        run_ticks(self.world, 1)
+        self.assertEqual(edge.hp, 30.0)
+
+    def test_splash_respects_armor(self) -> None:
+        self.near.armor = 2.0
+        run_ticks(self.world, 1)
+        self.assertEqual(self.near.hp, 32.0)  # 20*0.5 - 2
+
+    def test_dead_neighbour_is_not_hit(self) -> None:
+        self.near.alive = False
+        run_ticks(self.world, 1)
+        self.assertEqual(self.near.hp, 40.0)
+
+    def test_splash_does_not_double_hit_primary(self) -> None:
+        run_ticks(self.world, 1)
+        self.assertEqual(self.primary.hp, 20.0)  # 不是 20 - 10
+
+    def test_flying_bullet_carries_splash_and_splashes_on_hit(self) -> None:
+        world = make_world()
+        add_tower(world, BOMB_FLYING, (0, 4))
+        target = add_enemy(world, s=1.0)  # (1.5, 4.5)，距塔 1.0
+        side = add_enemy(world, s=0.4)  # (0.9, 4.5)，距命中点 0.6
+        world.tick += 1
+        combat.resolve(world, DT)
+        self.assertEqual(len(world.bullets), 1)
+        bullet = world.bullets[0]
+        self.assertEqual(bullet.splash, (1.25, 0.5))
+        run_ticks(world, 3)  # 9 格/秒 → 0.3 格/帧，4 帧共 1.2 > 1.0
+        self.assertIs(bullet.alive, False)
+        self.assertEqual(target.hp, 20.0)
+        self.assertEqual(side.hp, 30.0)
+
+
 if __name__ == "__main__":
     unittest.main()

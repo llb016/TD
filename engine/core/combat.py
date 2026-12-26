@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import math
+
 from .entities.bullet import Bullet
 from .entities.tower import Tower
 
@@ -26,6 +28,27 @@ def _slow_payload(effect):
     if not effect or effect.get("kind") != "slow":
         return None
     return (float(effect.get("factor", 1.0)), float(effect.get("duration", 0.0)))
+
+
+def _splash_payload(effect):
+    """塔的 effect → (radius, factor)；非溅射塔返回 None。"""
+    if not effect or effect.get("kind") != "splash":
+        return None
+    return (float(effect.get("radius", 0.0)), float(effect.get("factor", 0.0)))
+
+
+def _splash_damage(world, primary, x: float, y: float, splash, damage: float) -> None:
+    """命中点半径内的其它存活敌人按 factor 受伤；主目标不重复结算。"""
+    radius, factor = splash
+    amount = float(damage) * float(factor)
+    if amount <= 0.0:
+        return
+    for enemy in world.enemies:
+        if enemy is primary or not getattr(enemy, "alive", True):
+            continue
+        ex, ey = enemy.pos
+        if math.hypot(ex - x, ey - y) <= radius + 1e-9:
+            enemy.take_damage(amount)
 
 
 def resolve(world, dt: float) -> list:
@@ -53,6 +76,10 @@ def resolve(world, dt: float) -> list:
             payload = _slow_payload(tower.effect)
             if payload is not None and target.alive:
                 target.apply_slow(payload[0], payload[1], now)
+            splash = _splash_payload(tower.effect)
+            if splash is not None and hasattr(target, "pos"):
+                target_x, target_y = target.pos
+                _splash_damage(world, target, target_x, target_y, splash, tower.damage)
         else:
             world.bullets.append(
                 Bullet(
@@ -64,6 +91,7 @@ def resolve(world, dt: float) -> list:
                     tower.damage,
                     slow=_slow_payload(tower.effect),
                     path=world.path,
+                    splash=_splash_payload(tower.effect),
                 )
             )
 
@@ -79,6 +107,8 @@ def resolve(world, dt: float) -> list:
         target.take_damage(bullet.damage)
         if bullet.slow is not None and target.alive:
             target.apply_slow(bullet.slow[0], bullet.slow[1], now)
+        if bullet.splash is not None:
+            _splash_damage(world, target, bullet.x, bullet.y, bullet.splash, bullet.damage)
 
     if focus is not None:
         focus.cleanup()

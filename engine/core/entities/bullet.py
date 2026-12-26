@@ -24,6 +24,7 @@ class Bullet:
         damage: float,
         slow=None,
         path=None,
+        splash=None,
     ) -> None:
         self.id = int(entity_id)
         self.x = float(x)
@@ -32,6 +33,7 @@ class Bullet:
         self.speed = float(speed)
         self.damage = float(damage)
         self.slow = tuple(slow) if slow else None  # (factor, duration)，命中后由 combat 施加
+        self.splash = tuple(splash) if splash else None  # (radius, factor)，命中点周围溅射
         self.path = path  # 备用坐标源，敌人自带 path 时优先用敌人的（D2）
         self.alive = True
 

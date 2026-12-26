@@ -12,7 +12,8 @@ for x, y in vertices[1:]:
     while route[-1] != (x, y):
         a, b = route[-1]
         route.append((a + (x > a) - (x < a), b + (y > b) - (y < b)))
-prices = {"arrow": 60, "slow": 60}
+prices = {"arrow": 60, "slow": 60, "bomb": 90}
+upgrades = {"arrow": (50, 80), "slow": (50, 80), "bomb": (70, 100)}
 
 
 def emit(kind, **values):
@@ -29,7 +30,7 @@ class Match:
         emit("map", id=1, name="第一关·林间小道", grid=dict(width=16, height=10),
              path=vertices, start=route[0], end=route[-1])
         emit("config", towers=[dict(type=k, name=n, cost=prices[k], icon="tower_"+k)
-             for k, n in zip(prices, ["箭塔", "冰塔"])],
+             for k, n in zip(prices, ["箭塔", "冰塔", "南瓜炮"])],
              enemies=[dict(type=k, name=n, icon="enemy_"+k) for k,n in
                       [("grunt","小兵"), ("runner","快跑者")]])
         self.frame()
@@ -68,7 +69,7 @@ class Match:
             self.gold-=cost
         elif k in ("upgrade_tower","sell_tower") and c["tower_id"] in self.towers:
             t=self.towers[c["tower_id"]]
-            costs=[prices[t[1]],50,80]
+            costs=[prices[t[1]], *upgrades[t[1]]]
             if k=="sell_tower":
                 refund = sum(costs[:t[4]]) * 3 // 5
                 self.gold += refund

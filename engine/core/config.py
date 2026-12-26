@@ -270,7 +270,13 @@ def _validate_effect(cfg: dict, file: str, where: str) -> dict:
             raise ConfigError(file, f"{where}.factor", f"必须 <= 1（当前 {factor}）")
         duration = _num(_need(effect, "duration", file, where), file, f"{where}.duration", 0, True)
         return {"kind": "slow", "factor": factor, "duration": duration}
-    raise ConfigError(file, f"{where}.kind", f"只允许 single / slow（当前 {kind!r}）")
+    if kind == "splash":
+        radius = _num(_need(effect, "radius", file, where), file, f"{where}.radius", 0, True)
+        factor = _num(_need(effect, "factor", file, where), file, f"{where}.factor", 0, True)
+        if factor > 1:
+            raise ConfigError(file, f"{where}.factor", f"必须 <= 1（当前 {factor}）")
+        return {"kind": "splash", "radius": radius, "factor": factor}
+    raise ConfigError(file, f"{where}.kind", f"只允许 single / slow / splash（当前 {kind!r}）")
 
 
 def _validate_tower(cfg: dict, file: str) -> dict:

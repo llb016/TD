@@ -113,8 +113,9 @@ class ContractSession : public QObject {
                 auto t=v.toObject();
                 QString key=t["type"].toString();
                 QVector<int> prices{t["cost"].toInt()};
-                if(engineRoot.isEmpty() && (key=="arrow" || key=="slow")){
-                    prices.append(key=="arrow"?50:60);prices.append(key=="arrow"?80:90);
+                if(engineRoot.isEmpty() && (key=="arrow" || key=="slow" || key=="bomb")){
+                    prices.append(key=="arrow"?50:key=="slow"?50:70);
+                    prices.append(key=="arrow"?80:key=="slow"?80:100);
                 }else for(auto entry:definitions){
                     auto def=entry.toObject();if(def["type"].toString()!=key)continue;
                     for(auto l:def["levels"].toArray()){
