@@ -4,11 +4,11 @@
 
 ## 给搭桥组
 
-界面已有 QProcess 参考实现，位于 src/contract_session.h。请确认接入团队桥接实现的安排。启动后发 HELLO，校验协议版本 1，再发 start。按 map、config、首帧 state 顺序进入游戏。命令含建塔、升级、出售、提前开波、倍速、暂停、继续、退出。结束后复用进程重开；关窗检查 BYE 和退出码。模拟服务使用逐行 UTF-8 JSON、LF 换行，出售按已投入总额的 60% 向下取整。请在队友机器验证从源码构建、脚本寻址、Python 子进程回收及异常重连。
+界面已有 QProcess 参考实现，位于 src/contract_session.h。搭桥组已按该实现交付 [PROTOCOL.md](../PROTOCOL.md) 与 Python 侧 `bridge/session.py`（行为对齐：HELLO 握手校验协议版本 1、SeparateChannels 分离 stderr、64KB 行上限、1 秒 terminate/kill 兜底、复用进程重开、会话日志落盘）。启动后发 HELLO，校验协议版本 1，再发 start，按 map、config、首帧 state 顺序进入游戏。命令含建塔、升级、出售、提前开波、倍速、暂停、继续、退出，以及新增的 `toggle_focus`。模拟服务使用逐行 UTF-8 JSON、LF 换行，出售按已投入总额的 60% 向下取整；Python 入口 `python -m bridge.mock_engine` 与本目录 contract_mock.py 同源。
 
 ## 给逻辑组
 
-请提供能输出首帧的引擎提交号。此前 D 盘团队引擎实测返回 info(code=not_implemented)，位置为 Grid.__init__，因此真实三波尚未验收。正式数据以 state 和 result 为准，info 请提供 code、可选 cell 和 msg。地图和塔采用整数格索引，敌人、子弹位置使用连续格坐标。请共同验证三波中建塔扣费、出售退款、同 tick 事件先于快照、暂停期间指令、倍速与重新开局。
+L1/L2 与关卡 2 传送阵已合入 main，真实三波回归通过（`python -B -m engine.tools.headless_run --regression`：不建塔判负、在 (5,5)/(11,7) 建箭塔判胜）。正式数据以 state 和 result 为准，info 提供 code、可选 cell 和 msg。地图和塔采用整数格索引，敌人、子弹位置使用连续格坐标。点击集火已接入：`toggle_focus` 指令与 `state.focus` / `state.obstacles` 为向后兼容扩展，旧界面忽略新字段即可。请共同验证三波中建塔扣费、出售退款、同 tick 事件先于快照、暂停期间指令、倍速与重新开局。
 
 ## 联调记录
 

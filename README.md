@@ -10,17 +10,23 @@
 ## 目录结构
 
 ```
+PROTOCOL.md              协议 v1 规范（搭桥组产出，含进程周期与退出语义）
 engine/                  游戏引擎（Python，只用标准库）
   main.py                入口：stdio 模式与 headless 模式
   CONTRACT.md            引擎内部契约（接口签名、配置字段、健壮性、玩法细则）
   config/                四份配置：map / tower / enemy / wave
-  core/                  世界状态、主循环、波次、地图几何、实体、战斗、配置校验
+  core/                  世界状态、主循环、波次、传送阵、地图几何、实体、战斗、点击集火
   protocol/              指令解析、事件、每帧快照
   tools/                 命令行工具
+bridge/                  搭桥层（Python 侧参考实现）
+  session.py             BridgeSession：进程管理、握手、流分离、超时兜底、日志落盘
+  cli.py                 一键联调 / JSONL 回放
+  mock_engine.py         模拟引擎入口（与界面组 contract_mock.py 同源）
+ui/CarrotTD/             Qt 界面工程（CMake / Qt 6）
 docs/
   TEAM_INTERFACE.md      三组之间的接口约定（坐标语义、进程生命周期、退出语义）
-tests/
-  test_contract.py       契约测试：把 CONTRACT.md 的约定变成可执行断言
+  UI_HANDOFF.md          界面组交接说明
+tests/                   契约、L1/L2、传送阵、点击集火、搭桥层测试
 ```
 
 ---
@@ -31,7 +37,7 @@ tests/
 |---|---|---|
 | Python | **3.10 及以上**（实测 3.12） | 引擎不使用任何第三方库，无需 `pip install` |
 | 操作系统 | Windows / Linux / macOS | 仓库统一 LF 换行（见 `.gitattributes`） |
-| Qt | 待界面组填写 | 三组保持一致 |
+| Qt | 6.10.2（界面组本机，Qt 6 Desktop MinGW / C++17） | 三组保持一致；本机 6.11.2 编译亦通过 |
 
 ## 快速开始
 
@@ -49,6 +55,11 @@ python -m engine.main --headless --level 1 --seed 0
 
 # 4. 不知道协议怎么发？用回放工具把一串指令喂给引擎并打印响应
 python -m engine.tools.stdio_replay
+
+# 5. 搭桥层一键联调（握手 → 开局 → 指令 → 正常退出，日志落 logs/<uuid>/）
+python -m bridge.cli --demo
+python -m bridge.cli --level 2 --demo        # 春芽秘径（双传送阵）
+python -m bridge.cli --mock --demo           # 用模拟引擎替代真实引擎
 ```
 
 ## 引擎用法
@@ -62,7 +73,7 @@ echo '{"type":"HELLO"}' | python -m engine.main --stdio
 # {"type":"HELLO_ACK","protocol_version":1,"engine_version":"0.1.0"}
 ```
 
-指令与消息的字段见 [docs/TEAM_INTERFACE.md](./docs/TEAM_INTERFACE.md) 与 [engine/CONTRACT.md](./engine/CONTRACT.md) §3。
+指令与消息的字段见 [PROTOCOL.md](./PROTOCOL.md)、[docs/TEAM_INTERFACE.md](./docs/TEAM_INTERFACE.md) 与 [engine/CONTRACT.md](./engine/CONTRACT.md) §3。
 
 ### headless 模式（不开界面跑分）
 
@@ -90,22 +101,16 @@ python -m engine.main --headless --level 1 --seed 0 --max-ticks 20000
 
 | 模块 | 状态 |
 |---|---|
-| 协议层（指令解析、事件、快照）、配置加载与校验、入口与状态机、无界面工具 | 可用 |
-| 契约测试 | 39 项全绿 |
-| 地图几何、实体、战斗结算 | 待实现（`raise NotImplementedError`，消息里标注归属） |
-| 波次刷怪、金币落账、30 帧输出节拍 | 待实现 |
+| 协议层、配置加载与校验、入口与状态机、无界面工具 | 完成 |
+| L1 地图几何、实体、战斗结算、点击集火 | 完成 |
+| L2 波次调度、30Hz 主循环、金币/生命结算、胜负判定 | 完成 |
+| 关卡 2「春芽秘径」双传送阵与双刷怪路线 | 完成 |
+| Qt 界面与搭桥层（PROTOCOL v1、QProcess 参考实现、Python 桥接会话） | 完成 |
+| 全部测试 | **181 项全绿**（`python -B -m unittest discover -s tests`） |
+| 契约签字冻结 | 待三组确认（`CONTRACT.md` §1/§8/§9/§10 与 `TEAM_INTERFACE.md` U1/B3/B6） |
+| CI workflow | 尚未配置 |
 
-桩函数全部带 `L1 待实现：…` / `L2 待实现：…` 前缀，用一条命令就能列出剩余工作量：
-
-```bash
-# Linux / macOS / Git Bash
-grep -rn "待实现" engine/
-```
-
-```powershell
-# PowerShell
-Get-ChildItem -Recurse engine -Filter *.py | Select-String "待实现"
-```
+关卡回归：`python -B -m engine.tools.headless_run --regression`（不建塔判负、两座箭塔判胜）。
 
 ---
 
@@ -113,7 +118,7 @@ Get-ChildItem -Recurse engine -Filter *.py | Select-String "待实现"
 
 1. **先定协议再写码**：接口没冻结前不写依赖对方的代码。
 2. **每天合并一次**：在各自分支开发，当天合并到 `main`，冲突当天解决。
-3. **合并前必须跑测试**：`python -B -m unittest discover -s tests` 全绿；CI 也会再跑一遍。
+3. **合并前必须跑测试**：`python -B -m unittest discover -s tests` 全绿；当前仓库尚未配置 CI，需人工确认。
 4. **数值进配置**：塔、敌人、波次的数值只放 `engine/config/*.json`，加内容不改代码。
 5. **契约变更走流程**：改 `engine/CONTRACT.md` 必须同时改 `tests/test_contract.py`，并经另一人 review。
 6. **图片先不用管**：第一版用色块和简单图形，跑通了再考虑美术。

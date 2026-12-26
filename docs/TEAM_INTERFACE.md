@@ -1,8 +1,8 @@
 # 三组接口与协作约定
 
 > 参与方：界面组（UI）/ 搭桥组（Bridge）/ 逻辑组（Engine，L1 战斗线 + L2 驱动线）
-> 状态：草案 v0.1 —— 第 1 周内三组逐条确认后冻结 v1.0
-> 相关文档：[engine/CONTRACT.md](../engine/CONTRACT.md)（引擎内部契约）、`PROTOCOL.md`（搭桥组产出的报文格式，以本文件 B 组条目为准）
+> 状态：草案 v0.1 —— 搭桥侧 B 组已实现并产出 [PROTOCOL.md](../PROTOCOL.md)，待三组逐条确认后冻结 v1.0
+> 相关文档：[engine/CONTRACT.md](../engine/CONTRACT.md)（引擎内部契约）、[PROTOCOL.md](../PROTOCOL.md)（搭桥组产出的报文格式，以本文件 B 组条目为准）
 
 **为什么需要这份文档**：大纲第 4 节只定了「传什么消息」，没定「进程怎么起、日志往哪打、坐标原点在哪、谁判合法性」。这四件事没定，第 3 周联调会以「三组互相认为对方写错了」告终。
 
@@ -29,21 +29,25 @@
 
 | # | 约定 | 约定值 | 责任方 | 桥 | 引擎 |
 |---|---|---|---|---|---|
-| B1 | **拉起命令** | `python -m engine.main --stdio`；工作目录=项目根；环境带 `PYTHONUNBUFFERED=1`（或 `-u`）；`--headless` 为纯命令行模式，不读 stdin 协议 | 桥接组实现，逻辑组提供入口 | ☐ | ☐ |
-| B2 | **握手** | UI 发 `HELLO` → 引擎回 `HELLO_ACK{protocol_version: int}`；**2 秒**无 ACK 判「引擎未启动」；版本不一致立即报错并提示 | 双方 | ☐ | ☐ |
-| B3 | **stdout 独占** | 引擎 stdout **只允许协议 JSON 行**；日志/调试走 stderr 或 `--log FILE`；桥接层必须 `setProcessChannelMode(SeparateChannels)` 把 stderr 单独接出。此条必须写进 PROTOCOL.md | 逻辑组保证，桥接组依赖 | ☐ | ☐ |
-| B4 | **行协议细节** | UTF-8（无 BOM）、一行一条 JSON、`\n` 结尾、**禁止 `\r`**；**单行上限 64KB**；界面用 `readLine()` 逐行读 | 双方 | ☐ | ☐ |
+| B1 | **拉起命令** | `python -m engine.main --stdio`；工作目录=项目根；环境带 `PYTHONUNBUFFERED=1`（或 `-u`）；`--headless` 为纯命令行模式，不读 stdin 协议 | 桥接组实现，逻辑组提供入口 | √ | ☐ |
+| B2 | **握手** | UI 发 `HELLO` → 引擎回 `HELLO_ACK{protocol_version: int}`；**2 秒**无 ACK 判「引擎未启动」；版本不一致立即报错并提示 | 双方 | √ | ☐ |
+| B3 | **stdout 独占** | 引擎 stdout **只允许协议 JSON 行**；日志/调试走 stderr 或 `--log FILE`；桥接层必须 `setProcessChannelMode(SeparateChannels)` 把 stderr 单独接出。此条必须写进 PROTOCOL.md | 逻辑组保证，桥接组依赖 | √ | ☐ |
+| B4 | **行协议细节** | UTF-8（无 BOM）、一行一条 JSON、`\n` 结尾、**禁止 `\r`**；**单行上限 64KB**；界面用 `readLine()` 逐行读 | 双方 | √ | ☐ |
 | B5 | **快照频率与丢帧** | 引擎固定 30 行/秒；**允许界面丢帧**（只取最新一帧）；不允许引擎按界面节奏降频 | 逻辑组产出，界面组消费 | ☐ | ☐ |
-| B6 | **正常退出** | 收 `exit` → 回 `BYE` → 退出码 0；界面关窗（关 stdin）→ 引擎读到 EOF 自行退出（≤1 秒）；桥接层再兜底 `terminate/waitForFinished` | 双方，各自兜底 | ☐ | ☐ |
-| B7 | **崩溃上报** | 引擎顶层捕获异常 → 输出 `{"type":"engine_error","msg":"..."}` 一行 → 退出码 1；桥接组据此提示「引擎已退出」并允许重开 | 双方 | ☐ | ☐ |
-| B8 | **建塔失败的回法** | 不阻塞、不重试：以 `{"type":"info","code":"too_poor|occupied|blocked|no_tower|max_level|bad_command","cell":[...]}` 回传。**这是事件，不是应答**，桥接层不得同步等待 | 逻辑组产出，界面组展示 | ☐ | ☐ |
-| B9 | **map / config 下发时机** | 仅 `start` 之后发一次；再次 `start` 视为重开一局：重发 `map`/`config`，world 重置、实体 ID 归零、**不重启进程** | 逻辑组 | ☐ | ☐ |
+| B6 | **正常退出** | 收 `exit` → 回 `BYE` → 退出码 0；界面关窗（关 stdin）→ 引擎读到 EOF 自行退出（≤1 秒）；桥接层再兜底 `terminate/waitForFinished` | 双方，各自兜底 | √ | ☐ |
+| B7 | **崩溃上报** | 引擎顶层捕获异常 → 输出 `{"type":"engine_error","msg":"..."}` 一行 → 退出码 1；桥接组据此提示「引擎已退出」并允许重开 | 双方 | √ | ☐ |
+| B8 | **建塔失败的回法** | 不阻塞、不重试：以 `{"type":"info","code":"too_poor|occupied|blocked|no_tower|max_level|bad_command","cell":[...]}` 回传。**这是事件，不是应答**，桥接层不得同步等待 | 逻辑组产出，界面组展示 | √ | ☐ |
+| B9 | **map / config 下发时机** | 仅 `start` 之后发一次；再次 `start` 视为重开一局：重发 `map`/`config`，world 重置、实体 ID 归零、**不重启进程** | 逻辑组 | √ | ☐ |
 | B10 | **协议签字** | 逻辑组在第 1 周内完成 PROTOCOL.md 字段 review 并签字；未冻结前不写依赖对方的代码 | 逻辑组 | ☐ | ☐ |
 
-**引擎侧需要桥接组明确回答的两个问题**
+**引擎侧需要桥接组明确回答的两个问题**（已答复，详见 [PROTOCOL.md](../PROTOCOL.md) §7）
 
 1. Qt 用 `QProcess` 时，stderr 是否单独接出来（`setProcessChannelMode(SeparateChannels)`）？若与 stdout 混流，引擎的日志会污染协议解析 —— 必须分开。
+   **答：是，必须单独接出。** Qt 侧 `contract_session.h` 已使用 `SeparateChannels`；Python 侧 `bridge/session.py` 用独立 `stderr=PIPE` + 消费线程写入 `engine.log`，绝不混入 stdout。
 2. 引擎已被 `terminate()` 但仍未退出时，等待多久后 `kill()`？（建议 1 秒）
+   **答：1 秒。** 流程为 `exit` → 等 `BYE`/正常退出（上限 1.5 秒）→ `terminate()` → 等 **1 秒** → `kill()`。Qt 侧当前 1.5 秒超时后直接 `kill()`，语义兼容，后续可统一为 `terminate()` + 1 秒。
+
+搭桥组交付：[PROTOCOL.md](../PROTOCOL.md)、`bridge/session.py`、`bridge/cli.py`、`bridge/mock_engine.py`、`tests/test_bridge.py`。
 
 ---
 

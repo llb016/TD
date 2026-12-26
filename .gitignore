@@ -7,3 +7,4 @@ venv/
 *.zip
 out.txt
 err.txt
+logs/
