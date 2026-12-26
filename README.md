@@ -107,7 +107,7 @@ python -m engine.main --headless --level 1 --seed 0 --max-ticks 20000
 | 关卡 2「春芽秘径」双传送阵与双刷怪路线 | 完成 |
 | Qt 界面与搭桥层（PROTOCOL v1、QProcess 会话、点击集火、Python 桥接会话） | 完成 |
 | 全部测试 | **181 项全绿**（`python -B -m unittest discover -s tests`） |
-| 契约签字冻结 | 三组已确认，文档勾选待同步（`CONTRACT.md` §1/§8/§9/§10 与 `TEAM_INTERFACE.md` U1/B3/B6） |
+| 契约签字冻结 | **已冻结 v1.0（2026-12-26）**，三组逐条确认完成（`CONTRACT.md` §1/§8/§9/§10 与 `TEAM_INTERFACE.md` B/U 全部 √） |
 | CI workflow | 已配置（`.github/workflows/ci.yml`：Python 3.10/3.13 引擎与桥接 + Qt 三项冒烟） |
 
 关卡回归：`python -B -m engine.tools.headless_run --regression`（不建塔判负、两座箭塔判胜）。
