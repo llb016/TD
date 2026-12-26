@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Qt6 REQUIRED COMPONENTS Widgets Multimedia)
 add_executable(CarrotTD WIN32 src/interface_demo.cpp src/menu_controls.cpp src/art.cpp src/level.cpp
-    assets/towers/towers.qrc assets/audio/audio.qrc)
+    assets/towers/towers.qrc assets/audio/audio.qrc assets/battle/battle.qrc)
 set_target_properties(CarrotTD PROPERTIES AUTORCC ON)
 target_link_libraries(CarrotTD PRIVATE Qt6::Widgets Qt6::Multimedia)
 if(MSVC)

@@ -34,6 +34,41 @@ using namespace UiData;
 
 static qreal cubeTowerRange(bool fan) {return fan?3.2:2.55;}
 
+static const QPixmap& battlePix(const char* name) {
+    static QHash<QByteArray,QPixmap> cache;
+    const QByteArray key(name);
+    auto it=cache.constFind(key);
+    if(it==cache.cend()) it=cache.insert(key,QPixmap(QStringLiteral(":/battle/")+QString::fromLatin1(name)));
+    return *it;
+}
+static void drawPix(QPainter& p,const QRectF& target,const QPixmap& pix) {
+    if(!pix.isNull())p.drawPixmap(target,pix,QRectF(pix.rect()));
+}
+struct MirroredTile {
+    QPixmap base, flipX, flipY, flipXY;
+    explicit MirroredTile(const char* name)
+        : base(battlePix(name)),
+          flipX(base.transformed(QTransform().scale(-1,1))),
+          flipY(base.transformed(QTransform().scale(1,-1))),
+          flipXY(base.transformed(QTransform().scale(-1,-1))) {}
+};
+static const MirroredTile& grassTiles() {static const MirroredTile t("grass_tile.png");return t;}
+static const MirroredTile& roadTiles() {static const MirroredTile t("stone_road.png");return t;}
+static void drawMirroredTiled(QPainter& p,const QRectF& rect,const MirroredTile& tiles) {
+    const qreal tw=tiles.base.width(), th=tiles.base.height();
+    for(int iy=0;;++iy) {
+        const qreal y=rect.top()+iy*th;
+        if(y>=rect.bottom())break;
+        for(int ix=0;;++ix) {
+            const qreal x=rect.left()+ix*tw;
+            if(x>=rect.right())break;
+            const QPixmap& cell=(ix&1)?((iy&1)?tiles.flipXY:tiles.flipX)
+                                      :((iy&1)?tiles.flipY:tiles.base);
+            drawPix(p,QRectF(x,y,tw,th),cell);
+        }
+    }
+}
+
 // This transform is the only conversion between engine grid coordinates and pixels.
 static QTransform gridTransform(const Map& map) {
     return map.cube?QTransform(58,0,0,58,234,74):QTransform(58,0,0,58,118,158);
@@ -157,7 +192,8 @@ protected:
     void drawBackground(QPainter* painter,const QRectF&) override {
         auto& p=*painter;
         p.setRenderHint(QPainter::Antialiasing);
-        p.fillRect(sceneRect(),QColor("#f8fafc"));
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        drawMirroredTiled(p,sceneRect(),grassTiles());
         if(map.cube)drawCube(p);
         else drawRoads(p,map.paths,49);
         if(map.platforms) {
@@ -179,61 +215,91 @@ protected:
                 p.drawEllipse(center,radius,radius);
             }
             p.setPen(QPen(QColor("#2563a8"),2,Qt::DashLine));
-            p.setBrush(QColor("#e6efff"));
-            p.drawRect(QRectF(center.x()-26,center.y()-26,52,52));
+            p.setBrush(QColor(255,244,178,150));
+            p.drawRoundedRect(QRectF(center.x()-26,center.y()-26,52,52),10,10);
         }
         for(const auto& o:frame.obstacles) {
             const auto span=o.bounds();
             const auto center=screenPosition(QPointF(span.topLeft())+QPointF((span.width()-1)*.5,(span.height()-1)*.5));
             const qreal halfW=span.width()*58/2.-5,halfH=span.height()*58/2.-5;
             const QRectF bounds(center.x()-halfW,center.y()-halfH,halfW*2,halfH*2);
-            QString marker;
+            const char* sprite=nullptr;
             switch(o.kind) {
             case ObstacleKind::SmallRock:
-            case ObstacleKind::LargeRock: marker=QStringLiteral("石");break;
-            case ObstacleKind::Tree: marker=QStringLiteral("树");break;
-            case ObstacleKind::Fence: marker=QStringLiteral("栅");break;
-            case ObstacleKind::Well: marker=QStringLiteral("井");break;
+            case ObstacleKind::LargeRock: sprite="obstacle_rock.png";break;
+            case ObstacleKind::Tree: sprite="obstacle_tree.png";break;
+            case ObstacleKind::Fence: sprite="obstacle_fence.png";break;
+            case ObstacleKind::Well: sprite="obstacle_well.png";break;
             }
-            p.setPen(QPen(QColor("#627184"),2));
-            p.setBrush(Qt::NoBrush);
-            p.drawRect(bounds);
-            p.drawText(bounds,Qt::AlignCenter,marker);
+            p.save();
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(60,45,25,45));
+            p.drawEllipse(QRectF(bounds.left()+8,bounds.bottom()-13,bounds.width()-16,13));
+            if(sprite)drawPix(p,bounds.adjusted(-6,-12,6,4),battlePix(sprite));
+            p.restore();
         }
         for(const auto& t:frame.towers) {
             const bool moving=map.platforms && map.platforms->contains(t.cell,frame.platformsFlipped);
             const auto center=moving?platformPosition(t.cell):screenPosition(t.cell);
-            const QRectF bounds(center.x()-20,center.y()-20,40,40);
-            p.setPen(QPen(QColor("#2563a8"),2));
-            p.setBrush(Qt::NoBrush);
-            p.drawEllipse(bounds);
             const auto sceneTowerIcon=towerIcons.value(t.type);
-            if(towerIcons.contains(t.type) && sceneTowerIcon!="tower_arrow" && sceneTowerIcon!="tower_slow" && !sceneTowerIcon.startsWith(":/")){
-                p.fillRect(bounds.adjusted(5,5,-5,-5),QColor("#698da5"));
-                continue;
+            QString resource;
+            if(t.type=="arrow"||sceneTowerIcon=="tower_arrow")resource=QStringLiteral(":/battle/tower_arrow.png");
+            else if(t.type=="slow"||sceneTowerIcon=="tower_slow")resource=QStringLiteral(":/battle/tower_slow.png");
+            else if(sceneTowerIcon.startsWith(":/"))resource=sceneTowerIcon;
+            else resource=QStringLiteral(":/towers/%1-1.png").arg(t.type);
+            QPixmap pix(resource);
+            p.save();
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(60,45,25,55));
+            p.drawEllipse(QRectF(center.x()-19,center.y()+14,38,10));
+            if(!pix.isNull())drawPix(p,QRectF(center.x()-24,center.y()-27,48,48),pix);
+            else {
+                p.setPen(QPen(QColor("#2563a8"),2));
+                p.setBrush(QColor("#d9e8f5"));
+                p.drawEllipse(QRectF(center.x()-20,center.y()-20,40,40));
+                p.drawText(QRectF(center.x()-20,center.y()-20,40,40),Qt::AlignCenter,QString::number(t.level));
             }
-            const auto name=t.type=="bottle"?QStringLiteral("瓶"):t.type=="fan"?QStringLiteral("扇"):sceneTowerIcon=="tower_arrow"?QStringLiteral("箭"):sceneTowerIcon=="tower_slow"?QStringLiteral("冰"):QStringLiteral("塔");
-            p.drawText(bounds,Qt::AlignCenter,name+QString::number(t.level));
+            p.setPen(QPen(QColor("#fff6da"),1.5));
+            p.setBrush(QColor("#f09a3e"));
+            p.drawEllipse(center+QPointF(16,16),9,9);
+            p.setPen(Qt::white);
+            QFont badge=p.font();badge.setPixelSize(11);badge.setBold(true);p.setFont(badge);
+            p.drawText(QRectF(center+QPointF(7,7),QSizeF(18,18)),Qt::AlignCenter,QString::number(t.level));
+            p.restore();
         }
         for(const auto& e:frame.enemies) {
             if(map.cube && rotating())continue;
             const auto center=entityPosition(e.position);
-            p.setPen(QPen(QColor("#a23039"),2));
-            p.setBrush(Qt::NoBrush);
-            const QPolygonF triangle{center+QPointF(0,-10),center+QPointF(10,8),center+QPointF(-10,8)};
             const auto configured=enemyTypes.value(e.type);
-            if(!e.type.isEmpty() && configured.icon!="enemy_runner" && configured.icon!="enemy_grunt"){
-                p.fillRect(QRectF(center-QPointF(8,8),QSizeF(16,16)),QColor("#aa657b"));
-            } else if(e.type.isEmpty()?e.kind==MonsterKind::Runner:configured.icon=="enemy_runner")
-                p.drawPolygon(triangle);
-            else
-                p.drawEllipse(center,9,9);
-            if(!configured.name.isEmpty())p.drawText(QRectF(center+QPointF(-45,9),QSizeF(90,18)),Qt::AlignCenter,configured.name);
+            QString sprite;
+            if(e.type.isEmpty())sprite=e.kind==MonsterKind::Runner?QStringLiteral(":/battle/enemy_runner.png"):QStringLiteral(":/battle/enemy_grunt.png");
+            else if(configured.icon=="enemy_runner")sprite=QStringLiteral(":/battle/enemy_runner.png");
+            else if(configured.icon=="enemy_grunt")sprite=QStringLiteral(":/battle/enemy_grunt.png");
+            p.save();
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(60,45,25,50));
+            p.drawEllipse(QRectF(center.x()-14,center.y()+12,28,8));
+            if(!sprite.isEmpty()) {
+                drawPix(p,QRectF(center.x()-23,center.y()-26,46,46),QPixmap(sprite));
+            } else {
+                const QPolygonF triangle{center+QPointF(0,-10),center+QPointF(10,8),center+QPointF(-10,8)};
+                p.setPen(QPen(QColor("#a23039"),2));
+                p.setBrush(QColor("#aa657b"));
+                if(e.kind==MonsterKind::Runner)p.drawPolygon(triangle);
+                else p.drawEllipse(center,9,9);
+            }
+            if(!configured.name.isEmpty()) {
+                p.setPen(QColor("#3d4b3a"));
+                QFont label=p.font();label.setPixelSize(10);label.setBold(true);p.setFont(label);
+                p.drawText(QRectF(center+QPointF(-45,14),QSizeF(90,16)),Qt::AlignCenter,configured.name);
+            }
             const auto health=qBound(0.,double(e.health)/qMax(1.,e.maxHealth),1.);
-            p.setPen(QPen(QColor("#c3ced8"),3));
-            p.drawLine(center+QPointF(-12,-17),center+QPointF(12,-17));
-            p.setPen(QPen(QColor("#a23039"),3));
-            p.drawLine(center+QPointF(-12,-17),center+QPointF(-12+24*health,-17));
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor("#4a5a45"));
+            p.drawRoundedRect(QRectF(center.x()-14,center.y()-28,28,5),2.5,2.5);
+            p.setBrush(QColor("#7bd24a"));
+            p.drawRoundedRect(QRectF(center.x()-14,center.y()-28,28*health,5),2.5,2.5);
+            p.restore();
         }
         for(const auto& b:frame.bullets) {
             if(b.source) {
@@ -241,30 +307,28 @@ protected:
                 const auto source=screenPosition(*b.source);
                 const auto target=entityPosition(b.position);
                 const QLineF shot(source,target);
-                p.setPen(QPen(QColor("#2563a8"),2,Qt::DashLine));
+                p.setPen(QPen(QColor(255,214,110,140),2,Qt::DashLine));
                 p.drawLine(shot.pointAt(.22),shot.pointAt(.87));
-                p.setPen(QPen(QColor("#2563a8"),5,Qt::SolidLine,Qt::RoundCap));
+                p.setPen(QPen(QColor("#ffb638"),6,Qt::SolidLine,Qt::RoundCap));
                 p.drawPoint(shot.pointAt(.70));
                 continue;
             }
-            p.setPen(QPen(QColor("#2563a8"),5,Qt::SolidLine,Qt::RoundCap));
+            p.setPen(QPen(QColor("#ffb638"),6,Qt::SolidLine,Qt::RoundCap));
             p.drawPoint(entityPosition(b.position));
         }
-        p.setBrush(QColor("#f8fafc"));
-        p.setPen(QPen(QColor("#26384a"),2));
         const auto drawSpawn=[&](QPointF spawn) {
             const auto center=screenPosition(spawn);
-            const QRectF bounds(center.x()-21,center.y()-21,42,42);
-            p.drawEllipse(bounds);
-            p.drawText(bounds,Qt::AlignCenter,QStringLiteral("起"));
+            const QRectF bounds(center.x()-24,center.y()-26,48,48);
+            drawPix(p,bounds,battlePix("portal_gate.png"));
         };
         const auto drawPortal=[&](const Portal& portal) {
             const auto center=screenPosition(portal.cell);
-            const QRectF bounds(center.x()-20,center.y()-20,40,40);
-            p.setPen(QPen(portal.pair==0?QColor("#087b80"):QColor("#653fa5"),2));
-            p.drawRect(bounds);
-            p.drawText(bounds,Qt::AlignCenter,QStringLiteral("%1%2").arg(portal.pair+1)
-                       .arg(portal.exit?QStringLiteral("出"):QStringLiteral("入")));
+            p.save();
+            p.setPen(QPen(portal.pair==0?QColor("#43c7c2"):QColor("#b58be8"),3));
+            p.setBrush(Qt::NoBrush);
+            p.drawEllipse(center,24,24);
+            drawPix(p,QRectF(center.x()-21,center.y()-23,42,42),battlePix("portal_gate.png"));
+            p.restore();
         };
         if(map.cube) {
             const auto drawMarkers=[&](int step,qreal opacity) {
@@ -293,11 +357,15 @@ protected:
                 p.drawLine(center+QPointF(-21,0),center+QPointF(21,0));
         }
         const auto goal=screenPosition(map.goal);
-        const QRectF bounds(goal.x()-23,goal.y()-23,46,46);
-        p.setPen(QPen(QColor("#26384a"),2));
-        p.setBrush(QColor("#f8fafc"));
-        p.drawEllipse(bounds);
-        p.drawText(bounds,Qt::AlignCenter,QStringLiteral("☆"));
+        p.save();
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(60,45,25,55));
+        p.drawEllipse(QRectF(goal.x()-18,goal.y()+17,36,10));
+        p.setPen(QPen(QColor("#ffd76f"),3));
+        p.setBrush(QColor(255,244,190,110));
+        p.drawEllipse(goal,29,29);
+        drawPix(p,QRectF(goal.x()-27,goal.y()-30,54,54),battlePix("carrot_goal.png"));
+        p.restore();
         if(map.platforms) {
             const auto pivot=screenPosition(map.platforms->pivot);
             p.setPen(QPen(QColor("#2563a8"),2,Qt::DashLine));
@@ -343,8 +411,18 @@ private:
         return roads.simplified();
     }
     void paintRoadArea(QPainter& p,const QPainterPath& area) const {
-        p.setPen(QPen(QColor("#8193a6"),2));
-        p.setBrush(QColor("#eef2f7"));
+        p.save();
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(70,52,28,48));
+        p.translate(0,5);
+        p.drawPath(area);
+        p.restore();
+        p.save();
+        p.setClipPath(area);
+        drawMirroredTiled(p,sceneRect(),roadTiles());
+        p.restore();
+        p.setPen(QPen(QColor("#c9ab77"),3));
+        p.setBrush(Qt::NoBrush);
         p.drawPath(area);
     }
     void drawRoads(QPainter& p,const QVector<QVector<QPointF>>& paths,qreal width) const {
@@ -1804,9 +1882,10 @@ int main(int argc,char** argv) {
 #endif
     const bool portalSmoke=app.arguments().contains("--portal-smoke");
     const bool forceMock=app.arguments().contains("--contract-smoke");
+    const bool localSmoke=app.arguments().contains("--smoke");
     QString engineRoot=qEnvironmentVariable("CARROTTD_ENGINE_ROOT");
     bool autoContract=false;
-    if(engineRoot.isEmpty() && !forceMock){
+    if(engineRoot.isEmpty() && !forceMock && !localSmoke){
         // 桌面分发包：exe 同目录（或其上级）带 source/ 时自动进入真实引擎联调模式
         const QDir exeDir(QCoreApplication::applicationDirPath());
         for(const QString& rel:{QStringLiteral("source"),QStringLiteral("."),QStringLiteral("../source")}){

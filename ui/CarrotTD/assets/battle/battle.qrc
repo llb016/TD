@@ -1,0 +1,16 @@
+<RCC>
+  <qresource prefix="/battle">
+    <file>grass_tile.png</file>
+    <file>stone_road.png</file>
+    <file>tower_arrow.png</file>
+    <file>tower_slow.png</file>
+    <file>enemy_grunt.png</file>
+    <file>enemy_runner.png</file>
+    <file>carrot_goal.png</file>
+    <file>portal_gate.png</file>
+    <file>obstacle_rock.png</file>
+    <file>obstacle_tree.png</file>
+    <file>obstacle_fence.png</file>
+    <file>obstacle_well.png</file>
+  </qresource>
+</RCC>
