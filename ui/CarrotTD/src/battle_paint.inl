@@ -5,9 +5,10 @@
         const bool textured=terrainFor(map)!=SpringArt::Terrain::Meadow;
         if(map.platforms && !sceneRect().contains(visible))SpringArt::water(p,visible,sceneRect().height());
         else p.fillRect(visible,QColor("#86b544"));
-        if(frame.boss.skill==4 && frame.boss.flash>.68){
-            double u=(1-frame.boss.flash)/.32;
+        for(const auto& b:frame.bosses)if(b.skill==4 && b.flash>.68){
+            double u=(1-b.flash)/.32;
             p.translate(2*(1-u)*sin(41*u),3*(1-u)*sin(32*u));
+            break;
         }
         p.drawPixmap(0,0,gardenBoard);
         const double unit=gridTransform(map).m11(),now=frame.clock;
@@ -80,11 +81,11 @@
             p.save();p.translate(c);p.scale(scale,scale);p.rotate(e.lean*4+2.2*sin(phase)+e.warp*270);
             double hit=e.hurt/.16;
             p.scale(1+.14*hit+.026*sin(phase),1-.2*hit-.026*sin(phase));
-            if(e.kind==MonsterKind::Boss && frame.boss.stage)Chiefs::body(p,frame.boss.stage,phase*.1,e.left);
+            if(e.kind==MonsterKind::Boss){if(const auto* bs=frame.bossFor(e))Chiefs::body(p,bs->stage,phase*.1,e.left);}
             else Art::monster(p,{},e.kind,phase*.1,e.left);
             if(hit>0)glow({0,-7},QColor("#fff6c2"),30,int(242*hit));
             p.restore();
-            if(e.kind==MonsterKind::Boss && frame.boss.stage)bossAura(p,e);
+            if(e.kind==MonsterKind::Boss && frame.bossFor(e))bossAura(p,e);
             if(scale>.7)bar(c-QPointF(0,45*monsterSpec(e.kind).scale),e.health/e.maxHealth,e.kind==MonsterKind::Boss?72:38);
         }
         for(auto& s:frame.effects){
@@ -189,7 +190,7 @@
             Art::round(p,{c.x()-19,c.y()-33,38,22},9,QColor("#c83417"),QColor("#fff4af"),1.5);
             Art::label(p,{c.x()-19,c.y()-33,38,22},QString("! %1").arg(qCeil(f.breakAt-now)),15,Qt::white,800);
         }
-        if(frame.boss.stage)bossPanel(p);
+        if(!frame.bosses.isEmpty())bossPanel(p);
         p.restore();
     }
 

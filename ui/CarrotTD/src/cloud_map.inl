@@ -45,7 +45,8 @@
             }
             if(frame.clock>=f.restoreAt){fx(f.cell,"aqua",.55);frame.faults.removeAt(i);}
         }
-        if(frame.clock<faultTime || frame.boss.cast>0 || frame.boss.flash>0)return;
+        if(frame.clock<faultTime)return;
+        for(const auto& b:frame.bosses)if(b.cast>0 || b.flash>0)return;
         faultTime=frame.clock+9+rng->bounded(5);
         QVector<QPoint> available;
         for(auto c:map.buildable){

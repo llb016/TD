@@ -1,7 +1,7 @@
     void bossField(QPainter& p){
-        const auto& b=frame.boss;
-        if(!b.stage)return;
         double t=frame.clock;
+        for(const auto& b:frame.bosses){
+        if(!b.stage)continue;
         p.save();
         if(b.skill==3 && (b.cast>0 || b.grid>0)){
             auto c=screenPosition(b.zone.topLeft());
@@ -41,9 +41,11 @@
             }
         }
         p.restore();
+        }
     }
     void bossAura(QPainter& p,const Enemy& e){
-        const auto& b=frame.boss;double t=frame.clock;
+        const auto* state=frame.bossFor(e);if(!state)return;
+        const auto& b=*state;double t=frame.clock;
         auto c=screenPosition(e.position);
         p.save();p.translate(c);
         if(b.cast>0){
@@ -104,8 +106,13 @@
         p.restore();
     }
     void bossPanel(QPainter& p){
-        const auto& b=frame.boss;
-        for(const auto& e:frame.enemies)if(e.kind==MonsterKind::Boss && b.stage){
+        int row=0;
+        for(const auto& b:frame.bosses){
+            if(!b.stage)continue;
+            const Enemy* target=nullptr;
+            for(const auto& e:frame.enemies)if(e.kind==MonsterKind::Boss && e.id.toInt()==b.id && e.health>0){target=&e;break;}
+            if(!target)continue;
+            const auto& e=*target;
             auto tone=Chiefs::tones[b.stage];
             QString status=b.entry>0?"首领来袭":b.used?"技能已用":"生命降至 65% 时蓄力";
             if(b.cast>0)status=Chiefs::skills[b.skill]+QString("   集火破招  %1%").arg(qMin(100,int(100*b.damage/(.08*e.maxHealth))));
@@ -113,10 +120,10 @@
             else if(b.armor>0)status=QString("岩石护甲   %1s").arg(b.armorTime,0,'f',1);
             else if(b.grid>0)status="电磁干扰  ·  转台躲避";
             else if(b.flash>0)status=Chiefs::skills[b.skill]+"  ·  已释放";
-            p.save();p.translate(sceneRect().center().x(),3);
+            p.save();p.translate(sceneRect().center().x(),3+row*46);
             Art::round(p,{-260,0,520,42},18,QColor(50,27,53,239),tone,2);
             Art::star(p,{-238,20},10,tone);
-            Art::label(p,{-226,0,98,40},Chiefs::names[b.stage],20,tone,800);
+            Art::label(p,{-226,0,98,40},b.elite?QString("魔影副将"):Chiefs::names[b.stage],b.elite?17:20,tone,800);
             auto meter=[&](double ratio,double y,QColor color){
                 Art::round(p,{-120,y,158,9},4,QColor("#150e27"));
                 if(ratio>0)Art::round(p,{-120,y,158*qMin(1.,ratio),9},4,color);
@@ -125,6 +132,7 @@
             meter(b.armor>0?b.armor/(.12*e.maxHealth):b.cast>0 || b.stun>0?b.damage/(.08*e.maxHealth):0,23,b.armor>0?QColor("#ffcf61"):QColor("#5bf5ea"));
             Art::label(p,{43,1,210,39},status,16,Qt::white,700);
             p.restore();
+            ++row;
         }
     }
 

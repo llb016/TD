@@ -216,7 +216,7 @@ protected:
             event->accept();
             return;
         }
-        if(focusClicked && frame.boss.stage){
+        if(focusClicked && !frame.bosses.isEmpty()){
             for(const auto& e:frame.enemies)if(e.kind==MonsterKind::Boss &&
                 QLineF(event->scenePos(),entityPosition(e.position)-QPointF(0,10)).length()<40){
                 focusClicked("enemy",e.id.toInt());event->accept();return;
@@ -462,8 +462,10 @@ protected:
                 p.drawEllipse(c,r,r);
                 p.restore();
             };
-            for(auto& e:frame.enemies)if(target.matches("enemy",e.id.toInt()))
-                mark(entityPosition(e.position)-QPointF(e.kind==MonsterKind::Boss && frame.boss.cast>0?50:0,45*monsterSpec(e.kind).scale+11));
+            for(auto& e:frame.enemies)if(target.matches("enemy",e.id.toInt())){
+                const auto* bs=e.kind==MonsterKind::Boss?frame.bossFor(e):nullptr;
+                mark(entityPosition(e.position)-QPointF(bs && bs->cast>0?50:0,45*monsterSpec(e.kind).scale+11));
+            }
             for(auto& o:frame.obstacles)if(target.matches("obstacle",o.id.toInt()))
                 mark(screenPosition(o.cell+QPointF(.5,.5)*(o.size-1))-QPointF(0,40*o.size+10));
         }else if(frame.focus) {
@@ -1078,7 +1080,7 @@ public:
             if(pauseForInput) request(Action::Pause);
             bool ok=false;
             const QString code=QInputDialog::getText(this,QStringLiteral("跳关指令"),
-                QStringLiteral("输入指令代码直接跳关：\nTD1 溪谷折径 · TD2 春芽秘径 · TD3 双翼回廊 · TD4 云顶折桥\n大小写不敏感，GO1 ~ GO4 同样有效"),
+                QStringLiteral("输入指令代码直接跳关：\nTD1 溪谷折径 · TD2 春芽秘径 · TD3 双翼回廊 · TD4 云顶折桥\n大小写不敏感，GO1 ~ GO4 同效；每关独立满血，已选增益全局保留"),
                 QLineEdit::Normal,QString(),&ok).trimmed().toUpper();
             if(ok && !code.isEmpty()){
                 int target=0;
@@ -1188,7 +1190,7 @@ public:
         resultLayout->addWidget(resultSummary);
         advance=addButton(resultLayout,"下一关",[this]{prepare(currentLevel+1);});
         advance->hide();
-        retryButton=addButton(resultLayout,QStringLiteral("从当前波重新开始"),[this]{if(onRetry)onRetry();});
+        retryButton=addButton(resultLayout,QStringLiteral("从第 1 波重新开始"),[this]{if(onRetry)onRetry();});
         retryButton->hide();
         restartButton=addButton(resultLayout,QStringLiteral("再玩一次"),[this]{if(campaign)prepare(1);else request(Action::Start);});
         addButton(resultLayout,QStringLiteral("返回主菜单"),[this]{pages->setCurrentIndex(0);});
@@ -1335,7 +1337,7 @@ public:
                 restartButton->setText("从第一关重新开始");
                 if(currentLevel==4 && event.won)resultTitle->setText("四关全胜");
                 if(!event.won){
-                    retryButton->setText(QStringLiteral("从第 %1 波重新开始").arg(qMax(1,latest.wave)));
+                    retryButton->setText(QStringLiteral("从第 1 波重新开始 · 第 %1 关").arg(currentLevel));
                     retryButton->show();
                 }else retryButton->hide();
             }else retryButton->hide();
@@ -1471,7 +1473,7 @@ private:
             ?QStringLiteral("点击蓝框或地图最上、最下行建塔。点击中央圆环旋转。")
             :QStringLiteral("点击地图上的空地或炮台"));
         notice->adjustSize();
-        notice->setVisible(!notice->text().isEmpty() && !latest.boss.stage);
+        notice->setVisible(!notice->text().isEmpty() && latest.bosses.isEmpty());
         for(auto button:towerButtons)button->setVisible(!tower);
         upgradeButton->setVisible(tower!=nullptr);
         sellButton->setVisible(tower!=nullptr);

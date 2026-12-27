@@ -373,8 +373,8 @@ QDialog* createGuideDialog(QWidget* parent) {
     addRow(keycap(QStringLiteral("空格")), QStringLiteral("暂停或继续对局。"));
     addRow(keycap(QStringLiteral("1·2·3")), QStringLiteral("直接切换为 1、2、3 倍速。"));
     addRow(keycap(QStringLiteral("F11")), QStringLiteral("切换全屏和窗口模式。"));
-    addRow(keycap(QStringLiteral("F9")), QStringLiteral("输入跳关指令代码：TD1 / TD2 / TD3 / TD4（GO1 ~ GO4 同效），直接跳到对应关卡并补满生命。"));
-    addRow(keycap(QStringLiteral("失败重试")), QStringLiteral("失守后可选择「从第 N 波重新开始」，回到该波起点的炮台、金币与障碍状态，不必从头连闯。"));
+    addRow(keycap(QStringLiteral("F9")), QStringLiteral("输入跳关指令代码：TD1 / TD2 / TD3 / TD4（GO1 ~ GO4 同效），直接跳到对应关卡；每关满血独立开局。"));
+    addRow(keycap(QStringLiteral("失败重试")), QStringLiteral("失守后点「从第 1 波重新开始」，本关从第一波重来；关卡增益全局生效、不会清空，最终关迎战双首领。"));
     auto buttons = new QHBoxLayout;
     buttons->addStretch();
     auto done = addDialogButton(buttons, "closeGuide", QStringLiteral("知道了"), true);

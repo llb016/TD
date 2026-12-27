@@ -48,7 +48,7 @@ class Campaign {
     int attackBonus=0,hasteBonus=0,goldBonus=0,heartBonus=0,lootBonus=0,waveBonus=0;
     QVector<int> offered;
     const QStringList perks{"重型弹头","连发装置","储备金","坚固护盾","赏金猎手","后勤补给"};
-    const QStringList benefit{"炮台伤害 +15%","攻击速度 +15%","开局金币 +150","获得 3 点护盾","每次击杀 +4 金币","波间奖励 +45 金币"};
+    const QStringList benefit{"炮台伤害 +15%","攻击速度 +15%","开局金币 +150","每关开局护盾 +3","每次击杀 +4 金币","波间奖励 +45 金币"};
     void offer(){
         offered.clear();
         while(offered.size()<3){
@@ -59,9 +59,9 @@ class Campaign {
             const int k=offered[i];
             ui.bonusPage->cards[i]->configure(k,perks[k],benefit[k]);
         }
-        ui.bonusPage->setup(ui.kit,runName(level+1),QString("%1  已通关      ·      生命 %2 / %3%4      ·      下一关  %5")
-            .arg(runName(level)).arg(frame.health).arg(frame.maxHealth)
-            .arg(frame.shield?QString("    护盾 %1").arg(frame.shield):QString()).arg(runName(level+1)));
+        const int owned=attackBonus+hasteBonus+goldBonus+heartBonus+lootBonus+waveBonus;
+        ui.bonusPage->setup(ui.kit,runName(level+1),QString("%1  已通关      ·      全局增益 %2 项      ·      下一关  %3")
+            .arg(runName(level)).arg(owned).arg(runName(level+1)));
         ui.pages->setCurrentWidget(ui.bonusPage);
     }
     void choose(int index){
@@ -69,7 +69,6 @@ class Campaign {
         changing=true;
         ui.kit=ui.bonusPage->loadout();
         int next=level+1,perk=offered[index];
-        if(perk==3)frame.shield+=3;
         int* values[]={&attackBonus,&hasteBonus,&goldBonus,&heartBonus,&lootBonus,&waveBonus};
         ++*values[perk];
         curtain->title=QString("第 %1 关   ·   %2").arg(next).arg(runName(next));
@@ -80,8 +79,6 @@ class Campaign {
     }
     bool testing=false,playing=false;
     int level=1,serial=0,spawned=0,count=0;
-    Frame checkpoint;
-    bool hasCheckpoint=false;
     QRandomGenerator testRandom{20261226};
     QRandomGenerator* randomSource(){return testing?&testRandom:QRandomGenerator::global();}
     double nextSpawn=0;
@@ -90,44 +87,19 @@ class Campaign {
     void fx(QPointF a,QString type,double radius=0,double life=.32){
         frame.effects.append({a,a,type,0,life,radius});
     }
-    // Snapshot at the start of each wave so a defeat can resume from that node.
-    void saveCheckpoint(){
-        checkpoint=frame;
-        checkpoint.enemies.clear();
-        checkpoint.missiles.clear();
-        checkpoint.effects.clear();
-        checkpoint.focus.reset();
-        checkpoint.boss=BossState{};
-        checkpoint.paused=false;
-        checkpoint.health=qMax(checkpoint.health,6);
-        hasCheckpoint=true;
-    }
-    void retryCheckpoint(){
-        if(!hasCheckpoint || changing || !ui.campaign)return;
-        frame=checkpoint;
-        frame.canNextWave=false;frame.countdown=0;
-        frame.enemies.clear();frame.missiles.clear();frame.effects.clear();
-        frame.boss=BossState{};frame.focus.reset();
-        shots.clear();
-        spawned=0;count=9+level+frame.wave*3;nextSpawn=0;
-        playing=true;elapsed.restart();
-        ui.receiveMap(map);ui.receiveConfig(ui.kit);ui.receiveFrame(frame);
-        ui.gameStarted();ui.presentLatest();
-        ui.receiveEvent({EventKind::Notice,QStringLiteral("从第 %1 波重新开始 · 生命 %2").arg(qMax(1,frame.wave)).arg(frame.health)});
+    // Every level is independent: defeat restarts the current level at wave 1, keeping global perks.
+    void retryLevel(){
+        if(changing || !ui.campaign)return;
+        begin(level);
+        ui.receiveEvent({EventKind::Notice,QStringLiteral("从第 1 波重新开始 · 第 %1 关「%2」").arg(level).arg(runName(level))});
     }
     void jumpTo(int n){
         if(n<1 || n>4 || changing || !ui.campaign)return;
-        frame.health=10;
-        frame.shield=n==1?0:(playing?frame.shield:0);
-        if(n==1)attackBonus=hasteBonus=goldBonus=heartBonus=lootBonus=waveBonus=0;
         begin(n);
-        ui.receiveEvent({EventKind::Notice,QStringLiteral("指令跳关 · 第 %1 关「%2」").arg(n).arg(runName(n))});
+        ui.receiveEvent({EventKind::Notice,QStringLiteral("指令跳关 · 第 %1 关「%2」· 全局增益保留").arg(n).arg(runName(n))});
     }
     void begin(int n){
         if(n<1||n>4||ui.kit.isEmpty()||ui.kit.size()>3)return;
-        if(n==1)attackBonus=hasteBonus=goldBonus=heartBonus=lootBonus=waveBonus=0;
-        const int carriedHP=n==1?10:frame.health;
-        const int carriedShield=n==1?0:frame.shield;
         ui.stage(n);
         level=n;frame=Frame{};map=Map{};shots.clear();paths.clear();
         serial=spawned=count=0;nextSpawn=0;
@@ -145,26 +117,28 @@ class Campaign {
         frame.enemies.clear();
         for(auto& o:frame.obstacles)o.id=QString::number(++serial);
         frame.gold=(n==3?700:n==4?640:470)+150*goldBonus;
-        frame.health=carriedHP;frame.maxHealth=10;frame.shield=carriedShield;
+        frame.maxHealth=10;frame.health=10;frame.shield=3*heartBonus;
         frame.wave=0;frame.countdown=5;frame.totalWaves=4+n;
         ui.receiveMap(map);ui.receiveConfig(ui.kit);ui.receiveFrame(frame);
         ui.gameStarted();ui.presentLatest();
         playing=true;elapsed.restart();
-        saveCheckpoint();
     }
     // Each map starts with a fresh defense. Ramp up faster once towers are upgraded.
     int waveSteps()const{return qMax(0,frame.wave-1);}
     double healthScale()const{
         const int n=waveSteps();
-        return .76+.13*(level-1)+.18*n+.004*n*n;
+        return .82+.15*(level-1)+.21*n+.005*n*n;
     }
-    double movementRate()const{return 1.48+.01*(level-1)+.03*waveSteps();}
-    double spawnInterval()const{return qMax(.38,.835-.065*waveSteps());}
+    double movementRate()const{return 1.54+.015*(level-1)+.035*waveSteps();}
+    double spawnInterval()const{return qMax(.36,.80-.065*waveSteps());}
     bool rushWave()const{return frame.wave>=3 && frame.wave%2 && frame.wave<frame.totalWaves;}
     void spawn(){
         const int i=spawned++,w=frame.wave;
+        const bool twinBoss=level==4 && w==frame.totalWaves;
+        const bool secondBoss=twinBoss && i==count-14;
+        const bool isBoss=w==frame.totalWaves && (i==count-1 || secondBoss);
         K k=K::Normal;
-        if(w==frame.totalWaves && i==count-1)k=K::Boss;
+        if(isBoss)k=K::Boss;
         else if(rushWave() && i%12<3)k=i%12==0?K::Tank:K::Runner;
         else if(w>=4 && i%6==2)k=K::Splitter;
         else if(w>=3 && i%5==3)k=K::Tank;
@@ -180,18 +154,20 @@ class Campaign {
             int lane=(i/12+w/2)%2;
             route=map.cloud?lane*2+int(lane==0):map.platforms?(i/12+w)%4*2+lane:lane;
         }
+        if(twinBoss)route=secondBoss?(map.cloud?3:1):0;
         double hp=monsterSpec(k).health*healthScale();
-        if(k==K::Boss)hp*=1.16;
+        if(k==K::Boss)hp*=secondBoss?.88:1.22;
         Enemy e{QString::number(++serial),k,paths[route][0].pointAtPercent(0),hp,hp};
         if(k==K::Boss){
-            frame.boss.stage=level;frame.boss.id=serial;frame.boss.entry=1.6;
+            BossState bs;bs.stage=level;bs.id=serial;bs.entry=1.6;bs.elite=secondBoss;
+            frame.bosses<<bs;syncBoss();
             fx(e.position,"arrival",1,.85);
         }
         e.route=route;e.stride=serial*1.73;frame.enemies<<e;
     }
     void move(Enemy& e,double dt){
         e.slow=qMax(0.,e.slow-dt);e.hurt=qMax(0.,e.hurt-dt);
-        if(e.kind==K::Boss && frame.boss.stun>0)return;
+        if(e.kind==K::Boss){if(const auto* bs=frame.bossFor(e);bs && bs->stun>0)return;}
         if(e.warp>0){e.warp=qMax(0.,e.warp-dt);return;}
         double step=dt*movementRate()*monsterSpec(e.kind).speedFactor*(e.slow>0?.52:1);
         if(map.springGarden && e.route<2){
@@ -234,7 +210,7 @@ class Campaign {
         if(e.health<=0)return;
         if(e.kind==K::Boss)bossDamage(e,power);
         e.health-=power;e.hurt=.16;if(chill)e.slow=1.6;
-        if(e.kind==K::Boss)startCast(e);
+        if(e.kind==K::Boss){startCast(e);syncBoss();}
         fx(e.position,chill?"aqua":"hit",.36,.2);
     }
     void reap(){
@@ -244,7 +220,8 @@ class Campaign {
             frame.enemies.removeAt(i);
             if(e.distance>=paths[e.route][e.leg].length())continue;
             if(e.kind==K::Boss){
-                frame.boss.cast=0;frame.boss.death=.9;
+                if(auto* bs=bossState(e.id.toInt())){bs->cast=0;bs->death=.9;}
+                syncBoss();
                 fx(e.position,"defeat",1,.9);
             }
             if(!e.summoned)frame.gold+=(e.kind==K::Mini?4:e.kind==K::Tank?20:12)+4*lootBonus;
@@ -287,7 +264,8 @@ class Campaign {
     void fire(Tower& t,double dt){
         t.frost=qMax(0.,t.frost-dt);t.kick=qMax(0.,t.kick-dt);
         if(t.disabled>0){t.disabled=qMax(0.,t.disabled-dt);return;}
-        const bool jammed=frame.boss.grid>0 && frame.boss.zone.contains(t.cell);
+        bool jammed=false;
+        for(const auto& b:frame.bosses)if(b.grid>0 && b.zone.contains(t.cell))jammed=true;
         t.cooldown-=dt*(t.frost>0?.48:1.)*(jammed?.6:1.);
         const auto origin=ui.scene->firingCell(t.cell);
         int id=0;QPointF aim;double best=-1;
@@ -399,9 +377,8 @@ class Campaign {
         if(map.cloud)faults();
         if(frame.canNextWave && (frame.countdown-=dt)<=0){
             ++frame.wave;frame.canNextWave=false;frame.countdown=0;spawned=0;
-            count=9+level+frame.wave*3;nextSpawn=0;
-            saveCheckpoint();
-            ui.receiveEvent({EventKind::Wave,frame.wave==frame.totalWaves?"最后一波 · 首领突破防线会扣 6 点生命":rushWave()?"突袭波 · 重甲开路，快怪紧随":""});
+            count=10+level+frame.wave*3;nextSpawn=0;
+            ui.receiveEvent({EventKind::Wave,frame.wave==frame.totalWaves?(level==4?"最终波 · 双首领夹击，突破防线各扣 6 点生命":"最后一波 · 首领突破防线会扣 6 点生命"):rushWave()?"突袭波 · 重甲开路，快怪紧随":""});
         }
         for(int i=0;i<frame.gatesOpen.size();++i)frame.gatesOpen[i]=std::fmod(frame.clock+i*2,7.)<2.55;
         for(int i=frame.effects.size()-1;i>=0;i--){
@@ -417,7 +394,7 @@ class Campaign {
         for(int i=shots.size()-1;i>=0;i--)if(!fly(shots[i],dt))shots.removeAt(i);
         reap();
         if(!frame.health){finish(false);return;}
-        if(!frame.canNextWave && spawned==count && frame.enemies.isEmpty() && !frame.boss.pending && frame.boss.death<=0){
+        if(!frame.canNextWave && spawned==count && frame.enemies.isEmpty() && !bossBusy()){
             if(frame.wave==frame.totalWaves){finish(true);return;}
             frame.canNextWave=true;frame.countdown=3;frame.gold+=60+45*waveBonus;
             ui.receiveEvent({EventKind::Wave,QString("守住了！奖励 %1 金币").arg(60+45*waveBonus)});
@@ -482,7 +459,7 @@ class Campaign {
 public:
     Campaign(InterfaceWindow& w,bool testMode):ui(w),testing(testMode){
         ui.initAdventure();ui.onBonus=[this](int index){choose(index);};
-        ui.onRetry=[this]{retryCheckpoint();};ui.onJump=[this](int n){jumpTo(n);};
+        ui.onRetry=[this]{retryLevel();};ui.onJump=[this](int n){jumpTo(n);};
         ui.scene->dismissOnOutside=true;ui.unlock(1);
         qApp->installEventFilter(&ui);
         curtain=new Curtain(&ui);

@@ -98,12 +98,17 @@ struct Spark {QPointF a,b; QString type; double age=0,life=.32,radius=0;};
 struct Fault { QPoint cell; double breakAt,restoreAt; bool down; int cluster=0;bool label=true; };
 struct BossState {
     int stage=0,id=0,skill=0,lane=0,pending=0;
-    bool used=false;
+    bool used=false,elite=false;
     double entry=0,cast=0,damage=0,stun=0,armor=0,armorTime=0,grid=0,delay=0,flash=0,death=0;
     QRect zone;
 };
 struct Frame {
     BossState boss;
+    QVector<BossState> bosses;
+    const BossState* bossFor(const Enemy& e) const {
+        for(const auto& b:bosses)if(b.id==e.id.toInt())return &b;
+        return nullptr;
+    }
     QVector<Fault> faults;
     bool broken(QPoint cell) const {
         for(auto& f:faults)if(f.cell==cell && f.down)return true;
