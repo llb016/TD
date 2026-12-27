@@ -4,7 +4,7 @@ project(CarrotTD VERSION 0.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Qt6 REQUIRED COMPONENTS Widgets OPTIONAL_COMPONENTS Multimedia)
-add_executable(CarrotTD WIN32 src/interface_demo.cpp src/menu_controls.cpp src/art.cpp src/level.cpp
+add_executable(CarrotTD WIN32 src/interface_demo.cpp src/menu_controls.cpp src/art.cpp src/level.cpp src/spring_art.cpp
     assets/towers/towers.qrc assets/audio/audio.qrc assets/battle/battle.qrc)
 set_target_properties(CarrotTD PROPERTIES AUTORCC ON)
 target_link_libraries(CarrotTD PRIVATE Qt6::Widgets)
@@ -37,4 +37,8 @@ if(BUILD_TESTING)
     add_test(NAME carrot_focus COMMAND CarrotTD --focus-smoke)
     set_tests_properties(carrot_focus PROPERTIES ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;CARROTTD_ENGINE_ROOT=${CARROTTD_TEST_ENGINE_ROOT}")
+endif()
+if(BUILD_TESTING)
+    add_test(NAME carrot_campaign COMMAND CarrotTD --campaign-test)
+    set_tests_properties(carrot_campaign PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 45)
 endif()

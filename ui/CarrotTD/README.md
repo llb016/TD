@@ -1,5 +1,13 @@
 # 保卫萝卜 Qt 界面
 
+## 四关连闯版（默认入口）
+
+不带联调参数启动时进入 `campaign.h` 的四关连闯：溪谷折径 → 春芽秘径 → 双翼回廊 → 云顶折桥，全 C++17 / Qt 6 Widgets 实现，不依赖 Python。
+
+- **F9 跳关指令**：按 F9 输入 `TD1` / `TD2` / `TD3` / `TD4`（或 `GO1` ~ `GO4`，大小写不敏感）直接跳到对应关并补满生命、保留本轮增益与护盾。
+- **失败波次重试**：每波开始保存检查点（炮台、金币、障碍、坍塌与护盾状态）；失守后结算页提供「从第 N 波重新开始」，不必从头连闯。
+- `--campaign-test`：无头自动化验证四关数值、首领、跳关与检查点重试，并输出测试截图（返回值 0 为通过）。
+
 ## 运行与联调
 
 - 双击 play/CarrotTD.exe 进入本地三关演示。春芽秘径、双翼回廊、溪谷折径均使用静态怪物预览，可手动切换波次。
@@ -28,6 +36,8 @@ Python 3.10.11、Qt 6.10.2、Qt Creator 20.0.1、MinGW 13.1，CMake 工程使用
 
 ## 构建与检查
 
-使用 Qt Creator 打开 CMakeLists.txt，选择 Qt 6 Desktop MinGW 套件（如 Qt 6.11.2 或 6.5.3）并构建。套件带 Qt Multimedia 时用 `QSoundEffect` 播放音乐与音效；没装该模块时（例如只装了基础组件的 Qt 6.5 MinGW 套件）自动退回 Windows 自带的 MCI 播放，功能与画面不受影响。CTest 注册三项冒烟：`carrot_smoke`（`--smoke`，本地界面、弹窗和快捷键）、`carrot_contract`（`--contract-smoke`，模拟进程、建塔拒绝、状态、结算、复用进程重开与关窗，需清空 CARROTTD_ENGINE_ROOT）、`carrot_focus`（`--focus-smoke`，真实引擎点击集火锁定与取消，需 CARROTTD_ENGINE_ROOT 指向仓库根）。关卡 2 传送阵另可带 CARROTTD_ENGINE_ROOT 手动运行 `--portal-smoke`。
+使用 Qt Creator 打开 CMakeLists.txt，选择 Qt 6 Desktop MinGW 套件并构建。Qt Multimedia 为可选模块：装了就用 `QSoundEffect` 播放音频，没装（如 Qt 6.5.3 MinGW 套件）则自动退回 Windows MCI 播放资源 WAV。已在 Qt 6.11.2 与 Qt 6.5.3 两套环境下编译并通过全部检查。
+
+CTest 注册五项检查：`carrot_campaign`（`--campaign-test`，四关连闯、首领、跳关与检查点重试）、`carrot_smoke`（`--smoke`，本地界面、弹窗和快捷键）、`carrot_contract`（`--contract-smoke`，模拟进程、建塔拒绝、状态、结算、复用进程重开与关窗，需清空 CARROTTD_ENGINE_ROOT）、`carrot_focus`（`--focus-smoke`，真实引擎点击集火锁定与取消，需 CARROTTD_ENGINE_ROOT 指向仓库根）。关卡 2 传送阵另可带 CARROTTD_ENGINE_ROOT 手动运行 `--portal-smoke`。
 
 联调脚本优先启动 play 中的交付版，也可识别项目内 build* 目录及其 Debug、Release、RelWithDebInfo 子目录的构建结果。Qt Creator 使用外部构建目录时，可将 CARROTTD_EXE 指向实际生成的 CarrotTD.exe。真实模式会向上寻找含 engine/main.py 的团队仓库根目录，CARROTTD_ENGINE_ROOT 可显式指定其他位置。

@@ -17,4 +17,13 @@
     <file alias="cover.png">../menu/cover-user.png</file>
     <file alias="levels.png">../menu/levels-garden.png</file>
   </qresource>
+  <qresource prefix="/spring">
+    <file alias="cloud.png">../spring/cloud.png</file><file alias="meadow.png">../spring/meadow.png</file>
+    <file alias="carrot.png">../spring/carrot.png</file>
+    <file alias="props.png">../spring/props.png</file>
+    <file alias="wings-materials.png">../spring/wings-materials.png</file>
+    <file alias="wings-props.png">../spring/wings-props.png</file>
+    <file alias="creek-valley.png">../spring/creek-valley.png</file>
+  </qresource>
 </RCC>
+

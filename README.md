@@ -1,8 +1,10 @@
 # Qt 塔防大作业
 
-![UI](https://img.shields.io/badge/UI-Qt%206%20%2F%20C%2B%2B17%20%2F%20CMake-41CD52) ![Engine](https://img.shields.io/badge/Engine-Python%203.10%2B-3776AB) ![Tests](https://img.shields.io/badge/Tests-202%20passing-brightgreen)
+![UI](https://img.shields.io/badge/UI-Qt%206%20%2F%20C%2B%2B17%20%2F%20CMake-41CD52) ![Campaign](https://img.shields.io/badge/Mode-%E5%9B%9B%E5%85%B3%E8%BF%9E%E9%97%AF-orange) ![Tests](https://img.shields.io/badge/Tests-202%20passing-brightgreen)
 
-> **界面使用 Qt 6 Widgets（C++17，CMake 工程 `ui/CarrotTD`）**，对局逻辑为 Python 标准库引擎，两边通过 JSON 行协议经 `QProcess` 通信。
+> **当前成品：`ui/CarrotTD/` 下的 Qt 6 / C++17 四关连闯版**，无需 Python，双击 `CarrotTD.exe` 即可游玩。按 **F9** 输入指令代码 `TD1` ~ `TD4`（`GO1` ~ `GO4` 同效）直接跳关；失守后可选择 **「从第 N 波重新开始」** 回到该波检查点，不必从头连闯。详见 [闯关版说明.txt](闯关版说明.txt)。
+>
+> 下方保留三人协作时期的 Python 引擎、行协议契约与桥接联调说明；`--contract` 模式仍可使用这套接口。
 
 桌面塔防游戏：Qt 做界面，Python 做游戏逻辑，中间由桥接层按行传 JSON 把两边连起来。
 
@@ -26,7 +28,11 @@ bridge/                  搭桥层（Python 侧参考实现）
   session.py             BridgeSession：进程管理、握手、流分离、超时兜底、日志落盘
   cli.py                 一键联调 / JSONL 回放
   mock_engine.py         模拟引擎入口（与界面组 contract_mock.py 同源）
-ui/CarrotTD/             Qt 界面工程（CMake / Qt 6）
+ui/CarrotTD/             Qt 界面工程（CMake / Qt 6，含四关连闯版全部源码与贴图）
+  src/campaign.h         四关连闯、波次检查点与跳关指令逻辑
+  src/interface_demo.cpp 界面窗口、F9 跳关弹窗与失败重试按钮
+  src/campaign_test.inl  --campaign-test 自动化验证（含跳关与检查点重试）
+闯关版说明.txt            四关连闯玩法、首领技能与快捷指令
 docs/
   TEAM_INTERFACE.md      三组之间的接口约定（坐标语义、进程生命周期、退出语义）
   UI_HANDOFF.md          界面组交接说明

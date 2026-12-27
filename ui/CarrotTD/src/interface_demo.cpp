@@ -10,6 +10,9 @@
 #include <QGraphicsSceneMouseEvent>
 #include <QHBoxLayout>
 #include <QImage>
+#include <QInputDialog>
+#include <QLineEdit>
+#include <QMessageBox>
 #include <QLabel>
 #include <QPushButton>
 #include <QShortcut>
@@ -30,7 +33,15 @@
 #include <optional>
 #include <tuple>
 
+#include "spring_art.h"
+#include <QWindow>
+#include <QSettings>
+#include <QRandomGenerator>
+#include <QDialogButtonBox>
 using namespace UiData;
+#include "arsenal.h"
+#include "fieldbook.h"
+#include "intermission.h"
 
 static qreal cubeTowerRange(bool fan) {return fan?3.2:2.55;}
 
@@ -84,8 +95,21 @@ static void drawMirroredTiled(QPainter& p,const QRectF& rect,const MirroredTile&
     }
 }
 
+static SpringArt::Terrain terrainFor(const Map& map) {
+    if(map.cloud)return SpringArt::Terrain::Cloud;
+    if(map.creekValley)return SpringArt::Terrain::Creek;
+    return map.platforms?SpringArt::Terrain::Lake:SpringArt::Terrain::Meadow;
+}
+
+static bool usesGardenArt(const Map& map) {
+    return map.springGarden || terrainFor(map)!=SpringArt::Terrain::Meadow;
+}
+
 // This transform is the only conversion between engine grid coordinates and pixels.
 static QTransform gridTransform(const Map& map) {
+    if(map.cloud)return QTransform(59,0,0,58,109,73);
+    if(map.creekValley)return QTransform(54,0,0,55,160,52);
+    if(usesGardenArt(map))return QTransform(61,0,0,61,110,56);
     return map.cube?QTransform(58,0,0,58,234,74):QTransform(58,0,0,58,118,158);
 }
 
@@ -111,6 +135,8 @@ public:
     QHash<QString,EnemyType> enemyTypes;
     QHash<QString,QString> towerIcons;
     Map map;
+    QPixmap gardenBoard;
+    bool dismissOnOutside=false;
     Frame frame;
     std::optional<QPoint> selected;
     std::function<void(QPoint)> cellClicked;
@@ -129,6 +155,10 @@ public:
         connect(&rotation,&QVariantAnimation::finished,this,[this]{
             if(rotationFinished)rotationFinished();
         });
+    }
+    QPointF firingCell(QPoint cell) const {
+        if(!map.platforms || !rotating() || !map.platforms->contains(cell,frame.platformsFlipped))return cell;
+        return gridTransform(map).inverted().map(platformPosition(cell));
     }
     bool rotating() const {return rotation.state()==QAbstractAnimation::Running;}
     QPointF screenPosition(QPointF cell) const {return gridTransform(map).map(cell);}
@@ -149,7 +179,10 @@ public:
                 cubeRoads[step]=roadArea(paths,49);
             }
         }
-        setSceneRect(0,0,1280,map.cube?960:760);
+        setSceneRect(0,0,1280,map.cube?960:usesGardenArt(map)?668:760);
+        if(usesGardenArt(map))
+            gardenBoard=SpringArt::board(sceneRect().size().toSize(),roadArea(map.paths,49),terrainFor(map));
+        else gardenBoard={};
         update();
     }
     void setFrame(const Frame& value) {
@@ -175,10 +208,19 @@ protected:
         }
         if(event->button()!=Qt::LeftButton)return;
         if(rotating())return;
+        if(dismissOnOutside && selected && cancelClicked){
+            cancelClicked();event->accept();return;
+        }
         if(map.platforms && QLineF(event->scenePos(),screenPosition(map.platforms->pivot)).length()<=30) {
             if(pivotClicked)pivotClicked();
             event->accept();
             return;
+        }
+        if(focusClicked && frame.boss.stage){
+            for(const auto& e:frame.enemies)if(e.kind==MonsterKind::Boss &&
+                QLineF(event->scenePos(),entityPosition(e.position)-QPointF(0,10)).length()<40){
+                focusClicked("enemy",e.id.toInt());event->accept();return;
+            }
         }
         if(focusClicked && !rotating()) {
             // Click priority: obstacle first (static), then nearest enemy within hit radius.
@@ -191,7 +233,7 @@ protected:
                     if(!obstacle.id.isEmpty()){focusClicked("obstacle",obstacle.id.toInt());event->accept();return;}
                 }
             }
-            int nearestId=0;double nearestDistance=20.;
+            int nearestId=0;double nearestDistance=28.;
             for(const auto& enemy:frame.enemies) {
                 const double distance=QLineF(pos,entityPosition(enemy.position)).length();
                 const int id=enemy.id.toInt();
@@ -202,12 +244,14 @@ protected:
         const auto grid=gridTransform(map).inverted().map(event->scenePos());
         QPoint cell(qFloor(grid.x()+.5),qFloor(grid.y()+.5));
         if(cell.x()>=0 && cell.y()>=0 && cell.x()<map.columns && cell.y()<map.rows && cellClicked)
-            cellClicked(cell);
+            {event->accept();cellClicked(cell);}
     }
-    void drawBackground(QPainter* painter,const QRectF&) override {
+    void drawBackground(QPainter* painter,const QRectF& visible) override {
         auto& p=*painter;
         p.setRenderHint(QPainter::Antialiasing);
         p.setRenderHint(QPainter::SmoothPixmapTransform);
+        if(!gardenBoard.isNull())drawCampaign(p,visible);
+        else {
         drawMirroredTiled(p,sceneRect(),grassTiles());
         if(map.cube)drawCube(p);
         else drawRoads(p,map.paths,49);
@@ -407,7 +451,22 @@ protected:
             p.setBrush(Qt::NoBrush);
             p.drawEllipse(pivot,29,29);
         }
-        if(frame.focus) {
+        }
+        if(frame.focus && !gardenBoard.isNull()){
+            const auto target=*frame.focus;
+            auto mark=[&](QPointF c){
+                p.save();
+                c.ry()=qMax(10.,c.y());
+                p.setPen(QPen(QColor("#fffbe5"),1.8));p.setBrush(QColor("#ef2127"));
+                double r=6.5+.55*sin(frame.clock*6);
+                p.drawEllipse(c,r,r);
+                p.restore();
+            };
+            for(auto& e:frame.enemies)if(target.matches("enemy",e.id.toInt()))
+                mark(entityPosition(e.position)-QPointF(e.kind==MonsterKind::Boss && frame.boss.cast>0?50:0,45*monsterSpec(e.kind).scale+11));
+            for(auto& o:frame.obstacles)if(target.matches("obstacle",o.id.toInt()))
+                mark(screenPosition(o.cell+QPointF(.5,.5)*(o.size-1))-QPointF(0,40*o.size+10));
+        }else if(frame.focus) {
             const auto& focus=*frame.focus;
             p.setPen(QPen(QColor("#d92d20"),3,Qt::DashLine));
             p.setBrush(Qt::NoBrush);
@@ -433,6 +492,7 @@ protected:
         }
     }
 private:
+    #include "battle_paint.inl"
     QVariantAnimation rotation;
     int cubeDirection=0;
     std::array<QPainterPath,8> cubeRoads;
@@ -441,8 +501,16 @@ private:
         QPainterPathStroker stroker;
         stroker.setWidth(width);stroker.setCapStyle(Qt::RoundCap);stroker.setJoinStyle(Qt::RoundJoin);
         QPainterPath roads;
-        for(const auto& points:paths)
-            roads=roads.united(stroker.createStroke(gridTransform(map).map(roundedRoute(points))));
+        for(const auto& points:paths){
+            const auto stroke=stroker.createStroke(gridTransform(map).map(roundedRoute(points)));
+            // Keep shared sections of a route filled at each junction.
+            if(terrainFor(map)!=SpringArt::Terrain::Meadow)roads.addPath(stroke);
+            else roads=roads.united(stroke);
+        }
+        if(terrainFor(map)!=SpringArt::Terrain::Meadow){
+            roads.setFillRule(Qt::WindingFill);
+            return roads;
+        }
         return roads.simplified();
     }
     void paintRoadArea(QPainter& p,const QPainterPath& area) const {
@@ -560,21 +628,19 @@ private:
         const auto start=screenPosition(map.platforms->opposite(finalCell));
         return QLineF(start,end).pointAt(rotation.currentValue().toReal());
     }
+
     void drawPlatforms(QPainter& p) const {
         const auto& platforms=*map.platforms;
         const auto pivot=screenPosition(platforms.pivot);
-        p.setPen(QPen(QColor("#2563a8"),3));
-        p.setBrush(QColor("#e8f2ff"));
         for(const auto& strip:platforms.strips) {
             const auto left=platformPosition(frame.platformsFlipped?platforms.opposite(strip.topLeft()):strip.topLeft());
             const auto right=platformPosition(frame.platformsFlipped?platforms.opposite(strip.topRight()):strip.topRight());
-            const QRectF deck(left-QPointF(24.5,24.5),right+QPointF(24.5,24.5));
-            const QPointF joint(pivot.x()<deck.center().x()?deck.left():deck.right(),deck.center().y());
-            p.drawLine(pivot,joint);
-            p.drawRect(deck);
+            const QRectF deck(left-QPointF(29,27),right+QPointF(29,27));
+            SpringArt::wing(p,deck,pivot);
         }
     }
 };
+
 
 class MapView : public QGraphicsView {
 public:
@@ -656,6 +722,11 @@ protected:
         painter.setFont(font);
         painter.setPen(QColor("#683c20"));
         painter.drawText(QRectF(14,201,302,61),Qt::AlignCenter,text());
+        if(!isEnabled()){
+            painter.setPen(Qt::NoPen);painter.setBrush(QColor(45,44,50,167));
+            painter.drawRoundedRect(card,28,28);
+            Art::label(painter,{15,94,300,65},QStringLiteral("通过上一关解锁"),26,QColor("#fff5cf"),800);
+        }
         if(hasFocus()){
             painter.setBrush(Qt::NoBrush);
             painter.setPen(QPen(QColor("#75432a"),3));
@@ -688,7 +759,7 @@ private:
             road({{0,4},{6,4},{6,8},{12,8},{12,2},{15,2}});
             goal={15,2};
         } else if(level==1) {
-            road({{0,1},{9,1}});
+            road({{0,1},{9,1}});road({{4,1},{4,4},{9,4}});road({{3,8},{3,6},{9,6},{9,4}});
             road({{0,8},{8,8}});
             road({{11,8},{17,8},{17,4},{9,4}});
             road({{12,1},{17,1},{17,4}});
@@ -817,17 +888,123 @@ protected:
         Art::star(p,{926,332},10,QColor("#fff4c4"));
     }
 };
+class BattleToolbar : public QWidget {
+public:
+    void setTerrain(SpringArt::Terrain value) {
+        terrain=value;
+        update();
+    }
+protected:
+    void paintEvent(QPaintEvent* event) override {
+        if(terrain==SpringArt::Terrain::Meadow){
+            QWidget::paintEvent(event);
+            return;
+        }
+        QPainter painter(this);
+        SpringArt::battleBar(painter,rect(),terrain);
+    }
+private:
+    SpringArt::Terrain terrain=SpringArt::Terrain::Meadow;
+};
+
+class BattleStats : public QLabel {
+public:
+    void present(const Frame& frame,bool useIcons) {
+        lakeside=useIcons;
+        gold=QString::number(frame.gold);
+        health=QStringLiteral("%1 / %2").arg(frame.health).arg(frame.maxHealth);
+        if(frame.shield>0)health+=QString("  盾%1").arg(frame.shield);
+        wave=QStringLiteral("第 %1 / %2 波").arg(frame.wave).arg(frame.totalWaves);
+        setText(QStringLiteral("金币 %1    生命 %2    %3").arg(gold,health,wave));
+        update();
+    }
+protected:
+    void paintEvent(QPaintEvent* event) override {
+        if(!lakeside || text().isEmpty()){
+            QLabel::paintEvent(event);
+            return;
+        }
+        QPainter painter(this);
+        SpringArt::battleStats(painter,rect(),gold,health,wave);
+    }
+private:
+    bool lakeside=false;
+    QString gold,health,wave;
+};
+
+class BattleTitle : public QLabel {
+public:
+    using QLabel::QLabel;
+
+    void setDecorated(bool enabled) {
+        decorated=enabled;
+        update();
+    }
+protected:
+    void paintEvent(QPaintEvent* event) override {
+        if(!decorated){
+            QLabel::paintEvent(event);
+            return;
+        }
+        QPainter painter(this);
+        SpringArt::battleTitle(painter,rect(),text());
+    }
+private:
+    bool decorated=false;
+};
+
 class InterfaceWindow : public QWidget {
 public:
+    bool campaign=false;
+    QPushButton *towerBook=nullptr,*monsterBook=nullptr;
+    CampPage* bonusPage=nullptr;
+    std::function<void(int)> onBonus;
+    std::function<void(int)> onJump;
+    std::function<void()> onRetry;
+    void initAdventure(){
+        campaign=true;kit={stock[0],stock[3],stock[4]};
+        auto home=static_cast<GardenMenu*>(pages->widget(0));
+        auto entry=[&](int i,QString title,auto action){
+            auto button=new GardenAction(title,i,home);
+            if(i<2)home->bind(button,{.193+.055*i,.043,.045,.080});
+            else home->bind(button,{.405,.805,.19,.105});
+            connect(button,&QPushButton::clicked,this,action);button->show();return button;
+        };
+        monsterBook=entry(0,"怪物图鉴",[this]{handbook(this,true);});
+        towerBook=entry(1,"炮台图鉴",[this]{handbook(this,false);});
+        entry(2,"出战配置",[this]{selectKit(this,"四关连闯",kit);});
+        bonusPage=new CampPage;
+        connect(bonusPage->depart,&QPushButton::clicked,this,[this]{
+            if(onBonus && bonusPage->selection()>=0 && !bonusPage->loadout().isEmpty())onBonus(bonusPage->selection());
+        });
+        pages->addWidget(bonusPage);
+    }
+    QPushButton *advance;
+    QVector<TowerType> kit;
+    int unlocked=1;
+    void unlock(int n){
+        unlocked=qBound(1,qMax(unlocked,n),3);
+        platformMapButton->setEnabled(unlocked>=2);
+        cubeMapButton->setEnabled(unlocked>=3);
+    }
+    void prepare(int level){
+        if(campaign && (level<1 || level>4))return;
+        currentLevel=level;
+        setWindowTitle(QStringLiteral("保卫萝卜 · ")+stageName(level));
+        request(Action::Start);
+    }
     CommandHandler onCommand;
     QStackedWidget* pages=new QStackedWidget;
     MapScene* scene=new MapScene;
     QPushButton *playButton,*startButton,*nextButton,*pauseButton,*speedButton,*upgradeButton,*sellButton,*focusCancelButton;
     QPushButton *platformMapButton,*cubeMapButton;
     QPushButton* portalLevelButton=nullptr;
-    QPushButton *restartButton,*demoWinButton,*demoLoseButton,*demoExitButton;
+    QPushButton *restartButton,*retryButton,*demoWinButton,*demoLoseButton,*demoExitButton;
     QVector<QPushButton*> towerButtons;
-    QLabel *hud,*selection,*notice,*resultTitle,*resultSummary;
+    BattleToolbar* toolbarFrame;
+    BattleTitle* stageTitle;
+    BattleStats* hud;
+    QLabel *selection,*notice,*resultTitle,*resultSummary;
 
     bool contract=false; std::function<bool()> closePending;
     InterfaceWindow(bool useContract, bool usePreferences, bool hasPortalLevel=false)
@@ -861,7 +1038,7 @@ public:
         playButton->setCursor(Qt::PointingHandCursor);
         connect(playButton,&QPushButton::clicked,this,[this,choose]{
             audio.play(GameSound::Select);
-            pages->setCurrentWidget(choose);
+            if(campaign){prepare(1);}else pages->setCurrentWidget(choose);
         });
         menu->bind(playButton,{.342,.597,.315,.171});
         const auto addMenuIcon = [this, menu](MenuIcon icon, const char* name, const QString& label,
@@ -874,13 +1051,13 @@ public:
                 action();
             });
         };
-        addMenuIcon(MenuIcon::Guide, "guideButton", QStringLiteral("玩法说明"), .817,
+        addMenuIcon(MenuIcon::Guide, "guideButton", QStringLiteral("玩法说明"), .028,
                     [this]{createGuideDialog(this)->open();});
-        addMenuIcon(MenuIcon::Settings, "settingsButton", QStringLiteral("设置"), .872, [this]{
+        addMenuIcon(MenuIcon::Settings, "settingsButton", QStringLiteral("设置"), .083, [this]{
             createSettingsDialog(this, preferences,
                 [this](GamePreferences updated){applyPreferences(updated);})->open();
         });
-        addMenuIcon(MenuIcon::Exit, "exitButton", QStringLiteral("退出游戏"), .927, [this]{
+        addMenuIcon(MenuIcon::Exit, "exitButton", QStringLiteral("退出游戏"), .138, [this]{
             auto dialog = createExitDialog(this);
             connect(dialog, &QDialog::accepted, this, [this]{close();});
             dialog->open();
@@ -892,6 +1069,29 @@ public:
             updated.fullScreen = !isFullScreen();
             applyPreferences(updated);
         });
+        auto jumpShortcut = new QShortcut(QKeySequence(Qt::Key_F9), this);
+        jumpShortcut->setContext(Qt::ApplicationShortcut);
+        jumpShortcut->setAutoRepeat(false);
+        connect(jumpShortcut, &QShortcut::activated, this, [this]{
+            if(!campaign) return;
+            const bool pauseForInput = gameActive() && !latest.paused;
+            if(pauseForInput) request(Action::Pause);
+            bool ok=false;
+            const QString code=QInputDialog::getText(this,QStringLiteral("跳关指令"),
+                QStringLiteral("输入指令代码直接跳关：\nTD1 溪谷折径 · TD2 春芽秘径 · TD3 双翼回廊 · TD4 云顶折桥\n大小写不敏感，GO1 ~ GO4 同样有效"),
+                QLineEdit::Normal,QString(),&ok).trimmed().toUpper();
+            if(ok && !code.isEmpty()){
+                int target=0;
+                if(code=="TD1"||code=="GO1"||code=="LV1")target=1;
+                else if(code=="TD2"||code=="GO2"||code=="LV2")target=2;
+                else if(code=="TD3"||code=="GO3"||code=="LV3")target=3;
+                else if(code=="TD4"||code=="GO4"||code=="LV4")target=4;
+                if(target && onJump){unlock(4);onJump(target);}
+                else QMessageBox::information(this,QStringLiteral("跳关指令"),
+                    QStringLiteral("未识别的指令代码，请输入 TD1 ~ TD4（或 GO1 ~ GO4）。"));
+            }
+            if(pauseForInput && gameActive()) request(Action::Resume);
+        });
         pages->addWidget(menu);
         const auto levelButton=[&](int level,qreal x){
             const auto name=contract&&level==1?QStringLiteral("林间小道"):stageName(level);
@@ -899,7 +1099,7 @@ public:
             const qreal position=contract?(hasPortalLevel?.255:.385):x;
             choose->bind(button,{position,.345,.230,.413});
             if(contract&&level!=1)button->hide();
-            connect(button,&QPushButton::clicked,this,[this,level]{currentLevel=level;setWindowTitle(level==1?QStringLiteral("保卫萝卜"):QStringLiteral("保卫萝卜 · ")+stageName(level));request(Action::Start);});
+            connect(button,&QPushButton::clicked,this,[this,level]{prepare(level);});
             return button;
         };
         startButton=levelButton(1,.126);
@@ -921,13 +1121,29 @@ public:
         back->setStyleSheet("QPushButton{background:#fff1cd;color:#754023;border:1px solid #cd934c;border-radius:14px;padding:5px 13px;}");
         auto game=new QWidget;
         auto gameLayout=new QVBoxLayout(game);
-        auto toolbar=new QHBoxLayout;
-        hud=new QLabel;toolbar->addWidget(hud,1);
-        pauseButton=addButton(toolbar,QStringLiteral("暂停"),[this]{request(latest.paused?Action::Resume:Action::Pause);});
-        speedButton=addButton(toolbar,QStringLiteral("×1"),[this]{request(Action::Speed);});
-        nextButton=addButton(toolbar,QStringLiteral("开始下一波"),[this]{request(Action::NextWave);});
-        addButton(toolbar,QStringLiteral("返回菜单"),[this]{request(Action::Quit);pages->setCurrentIndex(0);});
-        gameLayout->addLayout(toolbar);
+        toolbarFrame=new BattleToolbar;
+        toolbarFrame->setObjectName("battleToolbar");
+        auto toolbar=new QHBoxLayout(toolbarFrame);
+        hud=new BattleStats;
+        hud->setObjectName("battleStats");
+        toolbar->addWidget(hud,1);
+        stageTitle=new BattleTitle(QStringLiteral("春芽秘径"));
+        stageTitle->setObjectName("springTitle");
+        stageTitle->setAlignment(Qt::AlignCenter);
+        stageTitle->hide();
+        toolbar->addWidget(stageTitle);
+        auto controlFrame=new QWidget;
+        controlFrame->setObjectName("battleControls");
+        auto controls=new QHBoxLayout(controlFrame);
+        controls->setContentsMargins(0,0,0,0);
+        controls->setSpacing(6);
+        controls->addStretch();
+        pauseButton=addButton(controls,QStringLiteral("暂停"),[this]{request(latest.paused?Action::Resume:Action::Pause);});
+        speedButton=addButton(controls,QStringLiteral("×1"),[this]{request(Action::Speed);});
+        nextButton=addButton(controls,QStringLiteral("开始下一波"),[this]{request(Action::NextWave);});
+        addButton(controls,QStringLiteral("返回菜单"),[this]{request(Action::Quit);pages->setCurrentIndex(0);});
+        toolbar->addWidget(controlFrame,1);
+        gameLayout->addWidget(toolbarFrame);
         gameLayout->setContentsMargins(0,0,0,0);
         gameLayout->setSpacing(0);
         toolbar->setContentsMargins(10,4,10,4);
@@ -962,14 +1178,21 @@ public:
         notice->setStyleSheet("background:rgba(255,249,224,205);padding:2px 8px;border-radius:6px;");
         notice->move(6,6);        pages->addWidget(game);
 
-        auto result=new QWidget;auto resultLayout=new QVBoxLayout(result);
-        resultLayout->setContentsMargins(250,90,250,90);resultLayout->addStretch();
+        auto result=new GardenMenu(":/menu/levels.png",{});auto resultLayout=new QVBoxLayout(result);
+        resultLayout->setContentsMargins(250,180,250,60);resultLayout->addStretch();
         resultTitle=new QLabel;resultTitle->setObjectName("title");resultTitle->setAlignment(Qt::AlignCenter);
         resultLayout->addWidget(resultTitle);
         resultSummary=new QLabel;resultSummary->setWordWrap(true);resultSummary->setAlignment(Qt::AlignCenter);
+        resultTitle->setStyleSheet("background:#fff4ca;color:#844315;border-radius:18px;padding:9px;");
+        resultSummary->setStyleSheet("background:#fff7df;color:#714320;border-radius:12px;font:bold 19px 'Microsoft YaHei UI';padding:14px;");
         resultLayout->addWidget(resultSummary);
-        restartButton=addButton(resultLayout,QStringLiteral("再玩一次"),[this]{request(Action::Start);});
+        advance=addButton(resultLayout,"下一关",[this]{prepare(currentLevel+1);});
+        advance->hide();
+        retryButton=addButton(resultLayout,QStringLiteral("从当前波重新开始"),[this]{if(onRetry)onRetry();});
+        retryButton->hide();
+        restartButton=addButton(resultLayout,QStringLiteral("再玩一次"),[this]{if(campaign)prepare(1);else request(Action::Start);});
         addButton(resultLayout,QStringLiteral("返回主菜单"),[this]{pages->setCurrentIndex(0);});
+        result->setStyleSheet("QPushButton{background:#ffcf59;border:2px solid #d58a30;border-bottom:5px solid #ad692d;border-radius:16px;color:#673815;font:bold 18px 'Microsoft YaHei UI';padding:9px;}QPushButton:hover{background:#ffe088;}");
         resultLayout->addStretch();pages->addWidget(result);pages->addWidget(choose);
 
         auto pauseShortcut = new QShortcut(QKeySequence(Qt::Key_Space), game);
@@ -989,11 +1212,16 @@ public:
                 send(command);
             });
         }
-        scene->cellClicked=[this](QPoint cell){scene->selected=cell;refreshSelection();scene->update();};
+        scene->cellClicked=[this](QPoint cell){
+            scene->selected=cell;
+            if(campaign && !selectedTower() && !buildableSelection())scene->selected.reset();
+            refreshSelection();scene->update();
+        };
         scene->focusClicked=[this](const QString& kind,int id){
-            Command c{Action::FocusFire};c.targetKind=kind;c.targetId=id;
+            if(campaign && latest.paused)return;scene->selected.reset();Command c{Action::FocusFire};c.targetKind=kind;c.targetId=id;
             const bool cancel=latest.focus && latest.focus->matches(kind,id);
             send(c);
+            if(campaign){receiveEvent({EventKind::Notice,""});return;}
             receiveEvent({EventKind::Notice,cancel?QStringLiteral("已取消集火")
                 :QStringLiteral("已集火 %1 #%2，再次点击可取消").arg(kind=="enemy"?QStringLiteral("怪物"):QStringLiteral("障碍")).arg(id)});
         };
@@ -1005,10 +1233,23 @@ public:
         };
         scene->rotationFinished=[this]{refreshSelection();};
         connect(&paintTimer,&QTimer::timeout,this,[this]{presentLatest();});
-        paintTimer.start(30);
+        paintTimer.start(16);
         refreshSelection();
         audio.setVolumes(preferences.music, preferences.effects);
         if(preferences.fullScreen) setWindowState(windowState() | Qt::WindowFullScreen);
+    }
+    bool eventFilter(QObject* obj,QEvent* event) override {
+        if(campaign && scene->selected && event->type()==QEvent::MouseButtonPress){
+            auto widget=qobject_cast<QWidget*>(obj);
+            if(widget && widget->window()==this && widget!=actionPanel && !actionPanel->isAncestorOf(widget)
+               && !mapView->isAncestorOf(widget) && widget!=mapView && !widget->isAncestorOf(mapView))clearSelection();
+        }
+        return QWidget::eventFilter(obj,event);
+    }
+    void stage(int n){
+        currentLevel=n;
+        setWindowTitle("保卫萝卜 · "+runName(n));
+        clearSelection();
     }
     void resetContractGame(){
         available=false;dirty=false;latest=Frame{};
@@ -1020,6 +1261,44 @@ public:
     }
     void receiveMap(const Map& value) {
         scene->setMap(value);
+        const auto terrain=terrainFor(value);
+        const bool decorated=terrain!=SpringArt::Terrain::Meadow;
+        stageTitle->setText(campaign?runName(currentLevel):stageName(value.creekValley?3:value.platforms?2:1));
+        stageTitle->setVisible(usesGardenArt(value));
+        stageTitle->setDecorated(decorated);
+        toolbarFrame->setTerrain(terrain);
+        mapView->setStyleSheet(decorated?QStringLiteral("QGraphicsView{border:0;}"):QString());
+        toolbarFrame->layout()->setContentsMargins(decorated?28:10,decorated?11:4,
+                                                    decorated?28:10,decorated?15:4);
+        toolbarFrame->setStyleSheet(decorated?QStringLiteral(
+            "QWidget#battleControls{background:transparent;border:0;}"
+            "QLabel#battleStats{color:#713a18;font:bold 17px 'Microsoft YaHei UI';}"
+            "QLabel#springTitle{font:bold 24px 'Microsoft YaHei UI';padding:5px 43px;}"
+            "QPushButton{color:#6e370a;font:bold 15px 'Microsoft YaHei UI';"
+            "background:qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "stop:0 #fff3b1,stop:.19 #ffdb68,stop:.51 #ffd853,stop:.57 #ffca2c,stop:1 #ffb628);"
+            "border:1px solid #c68017;border-top-color:#fff6bc;border-bottom:3px solid #be7717;"
+            "border-radius:13px;padding:7px 12px;}"
+            "QPushButton:hover{background:#ffe47b;}"
+            "QPushButton:focus{border-color:#874815;}"
+            "QPushButton:pressed{background:#eeb03b;border-bottom:1px solid #9a5213;}"
+            "QPushButton:disabled{color:#897768;background:#e7d8b4;border-color:#c9af86;}")
+            :value.springGarden?QStringLiteral(
+            "QWidget#battleToolbar{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "stop:0 #fff3c5,stop:1 #f5d39b);border-bottom:4px solid #af733a;}"
+            "QWidget#battleControls{background:transparent;border:0;}"
+            "QLabel#battleStats{color:#623919;font:bold 16px 'Microsoft YaHei UI';padding-left:8px;}"
+            "QLabel#springTitle{color:#fff1b9;font:bold 22px 'Microsoft YaHei UI';"
+            "background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #e3a057,stop:1 #ad642d);"
+            "border:2px solid #955126;border-radius:13px;padding:4px 19px;}"
+            "QPushButton{color:#693914;font:bold 15px 'Microsoft YaHei UI';"
+            "background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #ffef9c,stop:1 #ffbf4c);"
+            "border:1px solid #cd8d33;border-bottom:3px solid #bd7629;border-radius:12px;padding:7px 12px;}"
+            "QPushButton:hover{background:#ffe683;}"
+            "QPushButton:focus{border-color:#875326;}"
+            "QPushButton:pressed{background:#f8bd50;border-bottom:1px solid #bd7629;}"
+            "QPushButton:disabled{color:#897768;background:#e7d8b4;border-color:#c9af86;}")
+            :QString());
         cubeStatus->setVisible(value.cube);
     }
     void receiveConfig(const QVector<TowerType>& value,const QHash<QString,EnemyType>& enemies={}) {
@@ -1036,6 +1315,10 @@ public:
             });
             towerButtons.append(button);
         }
+        if(campaign)for(int i=0;i<types.size();i++){
+            towerButtons[i]->setIcon(QIcon(towerImage(types[i])));
+            towerButtons[i]->setIconSize({31,31});
+        }
         refreshSelection();
     }
     // Bridge callbacks replace this value. Rendering happens on the 30 ms UI timer.
@@ -1047,6 +1330,15 @@ public:
             resultTitle->setText(event.won?QStringLiteral("守护成功"):QStringLiteral("守护失败"));
             resultSummary->setText(QStringLiteral("%1\n波次 %2 / %3    生命 %4    金币 %5")
                 .arg(event.message).arg(latest.wave).arg(latest.totalWaves).arg(latest.health).arg(latest.gold));
+            if(campaign){
+                advance->hide();
+                restartButton->setText("从第一关重新开始");
+                if(currentLevel==4 && event.won)resultTitle->setText("四关全胜");
+                if(!event.won){
+                    retryButton->setText(QStringLiteral("从第 %1 波重新开始").arg(qMax(1,latest.wave)));
+                    retryButton->show();
+                }else retryButton->hide();
+            }else retryButton->hide();
             pages->setCurrentIndex(2);
         }
     }
@@ -1060,7 +1352,8 @@ public:
     void gameStarted() {
         available=true;scene->selected.reset();pages->setCurrentIndex(1);
         mapView->setFocus();
-        if(scene->map.cube)
+        if(campaign)notice->setText(scene->map.cloud?"奇数波开上桥，偶数波开下桥。红色裂地即将坍塌，请及时卖塔。":scene->map.platforms?"点击中央转轴切换翼台位置 · 上下沙岸和翼台可建塔":"点击空地建塔 · 点击怪物或障碍集火 · 再点一次取消");
+        else if(scene->map.cube)
             notice->setText(QStringLiteral("怪物从两处入口分流，沿主路或外围支路进攻。"));
         else if(scene->map.platforms)
             notice->setText(QStringLiteral("最上行、最下行和蓝框内可建塔。点击星星外的转轴圆环，上下换位。"));
@@ -1075,14 +1368,19 @@ public:
             if(latest.wave > scene->frame.wave) audio.play(GameSound::Wave);
         }
         dirty=false;scene->setFrame(latest);
-        hud->setText(QStringLiteral("金币 %1    生命 %2 / %3    第 %4 / %5 波")
-            .arg(latest.gold).arg(latest.health).arg(latest.maxHealth).arg(latest.wave).arg(latest.totalWaves));
+        Frame display=latest;if(campaign && latest.wave==0)display.wave=1;
+        hud->present(display,terrainFor(scene->map)!=SpringArt::Terrain::Meadow);
         pauseButton->setText(latest.paused?QStringLiteral("继续"):QStringLiteral("暂停"));
         pauseButton->setEnabled(available);speedButton->setEnabled(available);
         speedButton->setText(QStringLiteral("×%1").arg(latest.speed));
         nextButton->setText(!available?QStringLiteral("重新开始"):
             scene->map.cube?QStringLiteral("波次自动推进"):QStringLiteral("开始下一波"));
-        nextButton->setEnabled(!available || (latest.canNextWave && !latest.paused));
+        if(campaign){
+            nextButton->setText(latest.canNextWave?QString("%1 %2 秒").arg(latest.wave?"下波":"开战").arg(qCeil(latest.countdown)):"战斗中");
+            nextButton->setAttribute(Qt::WA_TransparentForMouseEvents);
+            nextButton->setFocusPolicy(Qt::NoFocus);
+        }
+        nextButton->setEnabled(!campaign && (!available || (latest.canNextWave && !latest.paused)));
         refreshSelection();
     }
 private:
@@ -1126,7 +1424,7 @@ private:
         return nullptr;
     }
     bool buildableSelection() const {
-        if(!scene->selected || !scene->map.canBuild(*scene->selected,latest.platformsFlipped)
+        if(!scene->selected || latest.broken(*scene->selected) || !scene->map.canBuild(*scene->selected,latest.platformsFlipped)
            || selectedTower())return false;
         for(const auto& obstacle:latest.obstacles)
             if(obstacle.bounds().contains(*scene->selected))return false;
@@ -1138,8 +1436,17 @@ private:
     void refreshSelection() {
         const auto tower=selectedTower();
         const bool active=canEdit();
-        for(int i=0;i<towerButtons.size();++i)
-            towerButtons[i]->setEnabled(active && (contract?scene->selected.has_value():(buildableSelection() && latest.gold>=types[i].buildCost)));
+        for(int i=0;i<towerButtons.size();++i){
+            auto button=towerButtons[i];
+            bool full=false;
+            if(campaign && types[i].id=="bomb"){
+                int used=cannonCount(latest);
+                full=used>=cannonLimit;
+                auto slotsText=QString("%1/%2").arg(used).arg(cannonLimit);
+                button->setText(full?"大炮已满 "+slotsText:QString("大炮 %1 · %2金").arg(slotsText).arg(types[i].buildCost));
+            }
+            button->setEnabled(active && !full && (contract?scene->selected.has_value():(buildableSelection() && latest.gold>=types[i].buildCost)));
+        }
         upgradeButton->setEnabled(active && tower && (contract?true:(tower->upgradeCost>0 && latest.gold>=tower->upgradeCost)));
         sellButton->setEnabled(active && tower);
         if(scene->map.cube) {
@@ -1164,17 +1471,18 @@ private:
             ?QStringLiteral("点击蓝框或地图最上、最下行建塔。点击中央圆环旋转。")
             :QStringLiteral("点击地图上的空地或炮台"));
         notice->adjustSize();
-        notice->setVisible(!notice->text().isEmpty());
+        notice->setVisible(!notice->text().isEmpty() && !latest.boss.stage);
         for(auto button:towerButtons)button->setVisible(!tower);
         upgradeButton->setVisible(tower!=nullptr);
         sellButton->setVisible(tower!=nullptr);
-        focusCancelButton->setVisible(latest.focus.has_value() && gameActive());
+        focusCancelButton->setVisible(!campaign && latest.focus.has_value() && gameActive());
         focusCancelButton->setEnabled(active && latest.focus.has_value());
         if(latest.focus)focusCancelButton->setText(QStringLiteral("取消集火 · %1 #%2")
             .arg(latest.focus->kind=="enemy"?QStringLiteral("怪物"):QStringLiteral("障碍")).arg(latest.focus->id));
         dismissButton->setText(tower?"退出":"返回");
+        dismissButton->setVisible(!campaign);
         if(!scene->selected || !gameActive()){
-            if(latest.focus && gameActive()) {
+            if(latest.focus && gameActive() && !campaign) {
                 for(auto button:towerButtons)button->hide();
                 dismissButton->hide();
                 actionPanel->adjustSize();
@@ -1907,6 +2215,7 @@ static bool verifyInterface(InterfaceWindow& ui,DemoData& demo,int periodMs) {
     return ui.scene->map.portals.size()==2 && ui.scene->map.spawns.size()==2 && ui.scene->map.goal==QPointF(2,6) && !ui.scene->frame.obstacles.isEmpty();
 }
 
+#include "campaign.h"
 #include "contract_session.h"
 int main(int argc,char** argv) {
     QApplication app(argc,argv);
@@ -1941,6 +2250,15 @@ int main(int argc,char** argv) {
         && !portalSmoke && !app.arguments().contains("--contract-smoke")
         && !app.arguments().contains("--focus-smoke")
         && !app.arguments().contains("--snapshots");
+    if(!portalSmoke && !forceMock && !localSmoke && !app.arguments().contains("--focus-smoke")
+       && !app.arguments().contains("--contract") && !app.arguments().contains("--snapshots")){
+        bool test=app.arguments().contains("--campaign-test");
+        InterfaceWindow game(false,!test);
+        Campaign story(game,test);
+        game.show();
+        if(test)return story.test();
+        return app.exec();
+    }
     InterfaceWindow ui(contract,usePreferences,portalAvailable);
     if(contract){ContractSession session(ui,engineRoot);ui.show();
         if(portalSmoke){
@@ -2081,6 +2399,13 @@ int main(int argc,char** argv) {
     }
     return app.exec();
 }
+
+
+
+
+
+
+
 
 
 

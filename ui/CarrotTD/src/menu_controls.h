@@ -52,8 +52,7 @@ private:
     QSoundEffect build;
     QSoundEffect wave;
 #else
-    int musicVolume = 0;
-    int effectsVolume = 0;
+    int musicVolume = 0, effectsVolume = 0;
     bool musicPlaying = false;
 #endif
 };

@@ -158,16 +158,17 @@ void barrier(QPainter& p,QPointF c,bool open) {
     }
     p.restore();
 }
-void monster(QPainter& p,QPointF c,MonsterKind kind,qreal tick,bool left) {
+void monster(QPainter& p,QPointF c,MonsterKind kind,qreal tick,bool left,int bossStage) {
     using K=MonsterKind;
     const QColor hues[]={QColor("#b88972"),QColor("#d577bc"),QColor("#6ad4ec"),
         QColor("#71aadd"),QColor("#ffc759"),QColor("#83899f"),QColor("#ed9c75")};
-    const auto color=hues[static_cast<int>(kind)];
+    static const QColor skins[]={QColor("#83899f"),QColor("#aa6742"),QColor("#429761"),QColor("#6053b9"),QColor("#532876")};
+    const auto color=kind==K::Boss?skins[bossStage]:hues[static_cast<int>(kind)];
     const auto edge=color.darker(150);
     const bool wheels=kind==K::Runner || kind==K::Boss;
     p.save();p.translate(c);p.scale(monsterSpec(kind).scale,monsterSpec(kind).scale);
     oval(p,{-21,7,42,9},QColor(72,59,47,80));
-    p.translate(0,-2-std::abs(std::sin(tick*(wheels?17:10)+c.x()*.025))*(wheels?2:4));
+    p.translate(0,-2-(.5-.5*std::cos(tick*20))*(wheels?1.2:3.2));
     if(left)p.scale(-1,1);
     for(int x:{-9,2}) {
         p.save();p.translate(x,-17);p.rotate(x==-9?-30:-13);
@@ -206,11 +207,14 @@ void monster(QPainter& p,QPointF c,MonsterKind kind,qreal tick,bool left) {
         for(int x:{-11,12}) {
             const QColor tire=kind==K::Boss?QColor("#646a80"):QColor("#a7654e");
             round(p,{x-6.,7,12,12},6,tire,edge,1);
-            oval(p,{x-2.,11,4,4},QColor("#f8c681"));
+            p.save();p.translate(x,13);p.rotate(tick*380);
+            p.setPen(QPen(QColor("#f8c681"),1.5));p.drawLine(-4,0,4,0);p.drawLine(0,-4,0,4);
+            oval(p,{-2,-2,4,4},QColor("#fff4bc"));p.restore();
         }
     } else {
-        oval(p,{-13,9,10,7},QColor("#fff0d9"));
-        oval(p,{9,9,10,7},QColor("#fff0d9"));
+        const double stride=std::sin(tick*10)*3.6;
+        oval(p,{-13+stride,9-2.5*qMax(0.,std::cos(tick*10)),10,7},QColor("#fff0d9"));
+        oval(p,{9-stride,9+2.5*qMin(0.,std::cos(tick*10)),10,7},QColor("#fff0d9"));
     }
     for(int x:{1,13}) {
         round(p,{x-6.,-10,12,13},6,QColor("#fffaf0"),edge,1);
@@ -485,3 +489,4 @@ void board(QPainter& p,const Level& level) {
     }
 }
 }
+

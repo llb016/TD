@@ -13,7 +13,7 @@ void carrotCrumbs(QPainter&, QPointF, int direction, qreal progress);
 void entrance(QPainter&, QPointF, qreal);
 void portal(QPainter&, QPointF, int pair, bool exit, qreal pulse);
 void barrier(QPainter&, QPointF, bool open);
-void monster(QPainter&, QPointF, MonsterKind, qreal, bool);
+void monster(QPainter&, QPointF, MonsterKind, qreal, bool, int bossStage=0);
 void scenery(QPainter&, QRectF, quint32, bool);
 void board(QPainter&, const Level&);
 void gardenSky(QPainter&);

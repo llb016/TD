@@ -350,7 +350,7 @@ QDialog* createGuideDialog(QWidget* parent) {
     auto dialog = new GardenDialog(parent, "guideDialog", QStringLiteral("玩法说明"),
                                    MenuIcon::Guide, 525);
     auto layout = dialog->contents;
-    auto intro = new QLabel(QStringLiteral("在道路旁建造炮台，守住怪物通往萝卜的路线。"));
+    auto intro = new QLabel(QStringLiteral("首页可配置 1 至 3 种炮台。连闯四关，过关选增益。"));
     intro->setWordWrap(true);
     layout->addWidget(intro);
     const auto addRow = [layout](QWidget* key, const QString& explanation) {
@@ -368,11 +368,13 @@ QDialog* createGuideDialog(QWidget* parent) {
         return label;
     };
     addRow(new MouseKey(MenuIcon::LeftMouse),
-           QStringLiteral("左键点空地，再选要建的炮台。\n点击已有炮台可升级或出售。"));
-    addRow(new MouseKey(MenuIcon::RightMouse), QStringLiteral("右键取消选中并收起操作菜单。"));
+           QStringLiteral("点空地建塔，点炮台升级或出售。\n点怪物或障碍集火，再点取消。"));
+    addRow(new MouseKey(MenuIcon::RightMouse), QStringLiteral("点菜单外任意位置或右键收起菜单。"));
     addRow(keycap(QStringLiteral("空格")), QStringLiteral("暂停或继续对局。"));
     addRow(keycap(QStringLiteral("1·2·3")), QStringLiteral("直接切换为 1、2、3 倍速。"));
     addRow(keycap(QStringLiteral("F11")), QStringLiteral("切换全屏和窗口模式。"));
+    addRow(keycap(QStringLiteral("F9")), QStringLiteral("输入跳关指令代码：TD1 / TD2 / TD3 / TD4（GO1 ~ GO4 同效），直接跳到对应关卡并补满生命。"));
+    addRow(keycap(QStringLiteral("失败重试")), QStringLiteral("失守后可选择「从第 N 波重新开始」，回到该波起点的炮台、金币与障碍状态，不必从头连闯。"));
     auto buttons = new QHBoxLayout;
     buttons->addStretch();
     auto done = addDialogButton(buttons, "closeGuide", QStringLiteral("知道了"), true);

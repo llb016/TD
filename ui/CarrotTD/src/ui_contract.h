@@ -51,7 +51,7 @@ struct Map {
     QVector<Portal> portals;
     QVector<QPointF> barriers;
     std::optional<PlatformLayout> platforms;
-    bool cube=false;
+    bool cloud=false, cube=false, springGarden=false, creekValley=false;
 
     bool canBuild(QPoint cell,bool flipped) const {
         if(cube)return CubeLayout::canBuild(cell);
@@ -62,6 +62,7 @@ struct Tower {
     QString id, type;
     QPoint cell;
     int level=1, upgradeCost=0, refund=0;
+    double cooldown=0,frost=0,kick=0,bearing=0,disabled=0;
 };
 struct EnemyType { QString name, icon; };
 struct Enemy {
@@ -70,6 +71,11 @@ struct Enemy {
     QPointF position;
     double health=90, maxHealth=90;
     QString type;
+    int route=0,leg=0;
+    double distance=0,progress=0,slow=0,hurt=0,warp=0;
+    bool left=false;
+    double lean=0, stride=0;
+    bool summoned=false;
 };
 struct Bullet {
     QPointF position;
@@ -88,8 +94,26 @@ struct FocusTarget {
     int id=0;
     bool matches(const QString& k,int entityId) const {return kind==k && id==entityId;}
 };
+struct Spark {QPointF a,b; QString type; double age=0,life=.32,radius=0;};
+struct Fault { QPoint cell; double breakAt,restoreAt; bool down; int cluster=0;bool label=true; };
+struct BossState {
+    int stage=0,id=0,skill=0,lane=0,pending=0;
+    bool used=false;
+    double entry=0,cast=0,damage=0,stun=0,armor=0,armorTime=0,grid=0,delay=0,flash=0,death=0;
+    QRect zone;
+};
 struct Frame {
+    BossState boss;
+    QVector<Fault> faults;
+    bool broken(QPoint cell) const {
+        for(auto& f:faults)if(f.cell==cell && f.down)return true;
+        return false;
+    }
+    double clock=0, countdown=0;
+    QVector<Spark> missiles;
+    QVector<Spark> effects;
     bool continuousCoordinates=false;
+    int shield=0;
     int gold=500, health=20, maxHealth=20, wave=1, totalWaves=3;
     bool paused=false, canNextWave=true;
     double speed=1;
